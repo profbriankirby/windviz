@@ -56,7 +56,7 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
 
 
 def run(turbine="IEA15MW", package=None, rpm=None, speed=1.0, port=8765, open_browser=True,
-        ready=None):
+        ready=None, yaw_deg=225.0):
     """Build the turbine and serve the live view until Ctrl+C (module header)."""
     from windviz.live import server
     d, sc, caps, notes = build(turbine, package)
@@ -65,10 +65,11 @@ def run(turbine="IEA15MW", package=None, rpm=None, speed=1.0, port=8765, open_br
     R = sc["R_m"]
     if rpm is None:                        # rated speed, or a tip speed of 70 m/s for your rotor
         rpm = rated if rated else 70.0 / R * 30.0 / 3.141592653589793
-    src = sources.ConstantSpeed(R, d["B"], rpm, rpm_max=2.0 * rpm)
+    src = sources.ConstantSpeed(R, d["B"], rpm, rpm_max=2.0 * rpm, yaw_deg=yaw_deg)   # nacelle position (deg from north)
     eng = engine.Engine(src, speed=speed)
 
     def setup():
         return {"channels": src.channels, "inputs": src.inputs, "capabilities": caps,
-                "source": "constant rotor speed (build-up step 01)"}
+                "source": "constant rotor speed (build-up step 01)", "yaw0_deg": src.yaw0,
+                "plot_first": ["rpm"]}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)

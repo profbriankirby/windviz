@@ -1,16 +1,24 @@
 // windviz live view -- the page's script (served by windviz.live.server).
 //
-// 1. Fetch the scene (meshes, rotor placement) and the setup (signals, settings, capabilities).
+// 1. Fetch the scene (meshes, rotor placement) and the setup (signals, settings, x-y charts,
+//    capabilities).
 // 2. Build the turbine as a hierarchy of groups, so each motion is one rotation:
-//      yaw    (about the tower axis z)                  -> nacelle and rotor
+//      yaw    (about the tower axis z: the nacelle's compass heading) -> nacelle and rotor
 //      rotor  (at the hub center, shaft tilt about y)   -> hub and spinning group
 //      spin   (about the shaft x: 90 deg - psi)         -> one group per blade
 //      blade k (about x: -360 k / B deg) -> cone (about y: -cone) -> pitch (about z: -pitch)
-//    (the frames and signs are those of windviz.live.mesh's header)
-// 3. Receive frames (~30 per second) from /stream; between frames the rotor keeps turning at the
+//    (the turbine frames and signs are those of windviz.live.mesh's header: x downwind)
+// 3. Compass: the scene is east-north-up (x east, y north, z up).  The source's yaw_deg is the
+//    NACELLE POSITION, the compass direction the rotor faces (SCADA convention, degrees clockwise
+//    from north); aligned with the wind it equals the direction the wind comes FROM.  The rotor
+//    faces the turbine frame's -x, so the yaw group turns by
+//        a = atan2(-cos(phi), -sin(phi))       (phi = nacelle position)
+//    which maps -x onto the compass heading (sin phi, cos phi).
+// 4. Receive frames (~30 per second) from /stream; between frames the rotor keeps turning at the
 //    frame's rate, so the motion is smooth at the screen's refresh rate.
-// 4. Sidebar: play / pause / speed, the source's settings as sliders, signals with live values and
-//    strip charts of the checked ones, what is unlocked, notes.
+// 5. Layout: turbine top left, time-history strips below it (one shared time axis), right column
+//    with controls, the signal table (check to plot), x-y operating charts, capabilities, notes.
+//    The dividers drag; F toggles the turbine alone.
 // Every number shown comes from Python; this script only draws.
 
 import * as THREE from 'three';
@@ -19,19 +27,38 @@ import { OrbitControls } from '/static/OrbitControls.js';
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
 
-// Greek letters for signal symbols written in ASCII (e.g. "Omega", "psi_1", "V_tip")
+// Greek letters for signal symbols written in ASCII (e.g. "Omega", "psi_1", "V_tip", "C_P")
 const GREEK = { Omega: 'Ω', omega: 'ω', psi: 'ψ', lambda: 'λ', beta: 'β',
                 theta: 'θ', gamma: 'γ', alpha: 'α', rho: 'ρ', sigma: 'σ',
-                epsilon: 'ε', tau: 'τ', phi: 'φ', Delta: 'Δ' };
+                epsilon: 'ε', tau: 'τ', phi: 'φ', Delta: 'Δ', eta: 'η' };
 function symbolParts(sym) {            // "V_tip" -> ["V", "tip"]
   if (!sym) return ['', ''];
-  const [a, b] = sym.split('_');
+  const i = sym.indexOf('_');
+  const a = i < 0 ? sym : sym.slice(0, i), b = i < 0 ? '' : sym.slice(i + 1);
   return [GREEK[a] || a, b ? (GREEK[b] || b) : ''];
 }
 function symbolHTML(sym) {
   const [a, b] = symbolParts(sym);
   return a ? '<i>' + a + '</i>' + (b ? '<sub>' + b + '</sub>' : '') : '';
 }
+// a label "name symbol [unit]" on a canvas, symbol in italics with its subscript
+function drawLabel(g, x, y, label, sym, unit, size = 12) {
+  g.font = size + 'px Georgia';
+  g.fillText(label + ' ', x, y); x += g.measureText(label + ' ').width;
+  const [a, b] = symbolParts(sym);
+  if (a) {
+    g.font = 'italic ' + size + 'px Georgia'; g.fillText(a, x, y); x += g.measureText(a).width;
+    if (b) { g.font = (size - 3) + 'px Georgia'; g.fillText(b, x, y + 3); x += g.measureText(b).width + 2; }
+  }
+  if (unit) { g.font = size + 'px Georgia'; g.fillText(' [' + unit + ']', x, y); x += g.measureText(' [' + unit + ']').width; }
+  return x;
+}
+function fmt(v) {
+  if (v === null || v === undefined || Number.isNaN(v)) return 'n/a';
+  const a = Math.abs(v);
+  return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a === 0 ? '0' : v.toPrecision(3);
+}
+const heading = (phiDeg) => Math.atan2(-Math.cos(phiDeg * DEG), -Math.sin(phiDeg * DEG));
 
 // ---------------------------------------------------------------------------
 // 1. Scene
@@ -39,12 +66,12 @@ function symbolHTML(sym) {
 const view = $('view');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
-view.appendChild(renderer.domElement);
+view.insertBefore(renderer.domElement, view.firstChild);
 const scene3 = new THREE.Scene();
 scene3.background = new THREE.Color(0xcfe0ee);
 scene3.fog = new THREE.Fog(0xcfe0ee, 1, 2e5);         // distances set in buildTurbine
 const camera = new THREE.PerspectiveCamera(35, 1, 0.5, 50000);
-camera.up.set(0, 0, 1);                                   // z is up (ground frame)
+camera.up.set(0, 0, 1);                                   // z is up
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
@@ -65,16 +92,29 @@ function material(color, opts = {}) {
   return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.55, metalness: 0.05,
                                                         side: THREE.DoubleSide }, opts));
 }
+function textSprite(text, color, worldSize) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.font = 'bold 96px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 10; g.strokeStyle = 'rgba(255,255,255,0.85)'; g.strokeText(text, 64, 68);
+  g.fillStyle = color; g.fillText(text, 64, 68);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
+  sp.scale.set(worldSize, worldSize, 1);
+  return sp;
+}
 
 let S = null, setup = null;
 const T = { yaw: new THREE.Group(), rotor: new THREE.Group(), spin: new THREE.Group(), pitch: [] };
+const scenery = new THREE.Group();       // the person and the bus, placed once beside the tower base
+let sceneryPlaced = false;
+let yawNow = 225;                         // nacelle position (deg), updated from the frames
 
 function buildTurbine(sc) {
   const m = sc.meshes;
-  const R = sc.R_m, H = sc.hub_height_m;
+  const R = sc.R_m, H = sc.hub_height_m, L = Math.max(R, H);
   // ground or sea, with a 50-m grid for scale
-  const size = 60 * Math.max(R, H);                       // far enough that the edge sinks into the fog
-  scene3.fog.near = 6 * Math.max(R, H); scene3.fog.far = 28 * Math.max(R, H);
+  const size = 60 * L;                                    // far enough that the edge sinks into the fog
+  scene3.fog.near = 6 * L; scene3.fog.far = 28 * L;
   if (sc.offshore) {
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(size, size),
                                material(0x2f6f8f, { transparent: true, opacity: 0.8, roughness: 0.25 }));
@@ -84,19 +124,30 @@ function buildTurbine(sc) {
     land.position.z = sc.ground_z_m;
     scene3.add(land);
   }
-  const gsize = 50 * Math.ceil(8 * Math.max(R, H) / 50);       // 50-m grid near the turbine only
+  const gsize = 50 * Math.ceil(8 * L / 50);               // 50-m grid near the turbine only
   const grid = new THREE.GridHelper(gsize, gsize / 50, 0x335566, 0x557788);
   grid.rotation.x = Math.PI / 2;                          // GridHelper lies in x-z: turn it to x-y
   grid.position.z = sc.ground_z_m + 0.05;
   grid.material.opacity = 0.25; grid.material.transparent = true;
   scene3.add(grid);
-  // a 1.8-m person and a 12-m bus at the tower base, for scale
+  // compass rose on the ground: N-S and E-W lines and the four letters
+  const rc = 1.5 * L, zc = sc.ground_z_m + 0.3;
+  const lines = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, -rc, zc), new THREE.Vector3(0, rc, zc),
+    new THREE.Vector3(-rc, 0, zc), new THREE.Vector3(rc, 0, zc)]);
+  scene3.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: 0x223344, transparent: true, opacity: 0.5 })));
+  for (const [t, x, y, col] of [['N', 0, 1, '#b03a2e'], ['E', 1, 0, '#223344'], ['S', 0, -1, '#223344'], ['W', -1, 0, '#223344']]) {
+    const sp = textSprite(t, col, 0.16 * L);
+    sp.position.set(1.12 * rc * x, 1.12 * rc * y, zc + 0.08 * L);
+    scene3.add(sp);
+  }
+  // a 1.8-m person and a 12-m bus at the tower base, for scale (turbine frame; turned on the first frame)
   const person = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 1.8, 12), material(0xc0392b));
   person.rotation.x = Math.PI / 2;
-  person.position.set(-0.12 * R - 3, -0.08 * R - 2, sc.ground_z_m + 0.9);   // beside the tower base
+  person.position.set(-0.12 * R - 3, -0.08 * R - 2, sc.ground_z_m + 0.9);
   const bus = new THREE.Mesh(new THREE.BoxGeometry(12, 2.5, 3.2), material(0xf1c40f));
   bus.position.set(-0.12 * R - 7, -0.08 * R - 10, sc.ground_z_m + 1.6);
-  if (!sc.offshore) { scene3.add(person); scene3.add(bus); }
+  if (!sc.offshore) { scenery.add(person); scenery.add(bus); scene3.add(scenery); }
 
   scene3.add(new THREE.Mesh(geometry(m.tower), material(0xececea)));
   if (m.monopile) scene3.add(new THREE.Mesh(geometry(m.monopile), material(0xd8b636)));
@@ -118,39 +169,98 @@ function buildTurbine(sc) {
     T.pitch.push(pitch);
   }
   sun.position.set(-1.0 * size, -0.6 * size, 1.2 * size);
+  T.yaw.rotation.z = heading(yawNow);
   setView('three_quarter');
 }
 
-// camera presets: aim at the middle of the turbine, far enough to see it whole
+// camera presets.  "To the wind" views are set in the turbine frame (x downwind) and turned with
+// the nacelle; N, E, S, W look from that compass point toward the tower.
+let currentView = 'three_quarter';
 function setView(name) {
+  currentView = name;
   const R = S.R_m, H = S.hub_height_m, zg = S.ground_z_m;
   const bottom = S.offshore ? -0.15 * H : zg;              // offshore: show the monopile at the waterline
   const top = H + R, mid = bottom + 0.5 * (top - bottom);
-  const dist = 1.45 * (top - bottom) / (2 * Math.tan(camera.fov * DEG / 2));
-  const hc = new THREE.Vector3(...S.hub_center_m);
+  const dist = 1.45 * (top - bottom) / (2 * Math.tan(camera.fov * DEG / 2)) * Math.max(1, 1.2 / camera.aspect);
+  const a = heading(yawNow), ca = Math.cos(a), sa = Math.sin(a);
+  const turn = (v) => new THREE.Vector3(ca * v.x - sa * v.y, sa * v.x + ca * v.y, v.z);   // turbine frame -> compass frame
+  const hc = turn(new THREE.Vector3(...S.hub_center_m));
   const target = new THREE.Vector3(0, 0, mid);
   let pos;
-  if (name === 'upwind') pos = new THREE.Vector3(-dist, 0, mid);
-  else if (name === 'side') pos = new THREE.Vector3(0, -dist, mid);
-  else if (name === 'hub') { target.copy(hc); pos = hc.clone().add(new THREE.Vector3(-1.3 * R, -0.9 * R, 0.3 * R)); }
-  else if (name === 'ground') { pos = new THREE.Vector3(-1.5 * R, -1.7 * R, zg + 1.7); target.set(0, 0, H); }   // eye height 1.7 m
-  else pos = new THREE.Vector3(-0.88 * dist, -0.47 * dist, mid + 0.08 * dist);
+  const fixed = { N: [0, 1], E: [1, 0], S: [0, -1], W: [-1, 0] }[name];
+  if (fixed) pos = new THREE.Vector3(fixed[0] * dist, fixed[1] * dist, mid);
+  else if (name === 'upwind') pos = turn(new THREE.Vector3(-dist, 0, mid));
+  else if (name === 'side') pos = turn(new THREE.Vector3(0, -dist, mid));
+  else if (name === 'hub') { target.copy(hc); pos = hc.clone().add(turn(new THREE.Vector3(-1.3 * R, -0.9 * R, 0.3 * R))); }
+  else if (name === 'ground') { pos = turn(new THREE.Vector3(-1.5 * R, -1.7 * R, zg + 1.7)); target.set(0, 0, H); }   // eye height 1.7 m
+  else pos = turn(new THREE.Vector3(-0.88 * dist, -0.47 * dist, mid + 0.08 * dist));
   camera.position.copy(pos);
   controls.target.copy(target);
   controls.update();
 }
-document.querySelectorAll('#views button').forEach((b) => b.onclick = () => setView(b.dataset.view));
+document.querySelectorAll('#views button[data-view]').forEach((b) => b.onclick = () => setView(b.dataset.view));
 
+// the corner compass: north (red) and where the wind blows to (blue), as seen by the camera
+function drawCompass(windFromDeg) {
+  const c = $('compass'), g = c.getContext('2d'), s = 48;
+  g.clearRect(0, 0, 96, 96);
+  g.fillStyle = 'rgba(255,255,255,0.75)'; g.beginPath(); g.arc(s, s, 46, 0, 2 * Math.PI); g.fill();
+  const f = new THREE.Vector3().subVectors(controls.target, camera.position);
+  const fx = f.x, fy = f.y, n = Math.hypot(fx, fy) || 1;
+  // screen up = horizontal forward (fx, fy); screen right = (fy, -fx)
+  const toScreen = (ex, ny) => [(ex * fy - ny * fx) / n, (ex * fx + ny * fy) / n];
+  const arrow = (vx, vy, len, col, w) => {
+    g.strokeStyle = col; g.fillStyle = col; g.lineWidth = w;
+    const x1 = s + len * vx, y1 = s - len * vy, x0 = s - len * vx, y0 = s + len * vy;
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    const ang = Math.atan2(y1 - y0, x1 - x0);
+    g.beginPath(); g.moveTo(x1, y1);
+    g.lineTo(x1 - 9 * Math.cos(ang - 0.4), y1 - 9 * Math.sin(ang - 0.4));
+    g.lineTo(x1 - 9 * Math.cos(ang + 0.4), y1 - 9 * Math.sin(ang + 0.4)); g.fill();
+  };
+  const [nx, ny] = toScreen(0, 1);
+  g.font = 'bold 13px Georgia'; g.fillStyle = '#b03a2e'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('N', s + 38 * nx, s - 38 * ny);
+  arrow(nx, ny, 26, '#b03a2e', 2);
+  if (windFromDeg !== null && windFromDeg !== undefined) {
+    const [wx, wy] = toScreen(-Math.sin(windFromDeg * DEG), -Math.cos(windFromDeg * DEG));   // blows toward
+    arrow(wx, wy, 20, '#1f5f99', 3);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Layout: draggable dividers, full screen, resizing
+// ---------------------------------------------------------------------------
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
+  if (w < 2 || h < 2) return;
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  sizeCharts();
 }
-window.addEventListener('resize', resize);
+new ResizeObserver(resize).observe(view);
+new ResizeObserver(() => sizeCharts()).observe($('band'));
+function dragger(el, prop, horizontal) {
+  el.onpointerdown = (e) => {
+    el.setPointerCapture(e.pointerId);
+    el.onpointermove = (ev) => {
+      const frac = horizontal ? ev.clientX / window.innerWidth : ev.clientY / window.innerHeight;
+      document.body.style.setProperty(prop, (100 * Math.min(0.85, Math.max(0.2, frac))).toFixed(1) + '%');
+    };
+    el.onpointerup = () => { el.onpointermove = null; };
+  };
+}
+dragger($('vsplit'), '--left', true);
+dragger($('hsplit'), '--top', false);
+function toggleFull() { document.body.classList.toggle('full'); }
+$('full').onclick = toggleFull;
+window.addEventListener('keydown', (e) => {
+  if ((e.key === 'f' || e.key === 'F') && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) toggleFull();
+});
 
 // ---------------------------------------------------------------------------
-// 2. Frames from the engine
+// 3. Frames from the engine
 // ---------------------------------------------------------------------------
 let last = null, lastWall = 0;
 const hist = {};                       // channel key -> [[t, value], ...]
@@ -171,13 +281,18 @@ function onFrame(f) {
   err.textContent = msgs.join('\n');
   for (const [k, v] of Object.entries(st.values)) {
     const el = document.querySelector('[data-val="' + k + '"]');
-    if (el) el.textContent = v === null ? 'n/a' : fmt(v);
+    if (el) el.textContent = fmt(v);
+  }
+  if (st.yaw_deg !== undefined && st.yaw_deg !== null) {
+    const changed = Math.abs(st.yaw_deg - yawNow) > 1e-9;
+    yawNow = st.yaw_deg;
+    if (!sceneryPlaced) { scenery.rotation.z = heading(yawNow); sceneryPlaced = true; }
+    if (changed && !['N', 'E', 'S', 'W'].includes(currentView) && controlsIdle) setView(currentView);
   }
 }
-function fmt(v) {
-  const a = Math.abs(v);
-  return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toPrecision(3);
-}
+let controlsIdle = true;                 // the camera follows the nacelle until the user orbits
+controls.addEventListener('start', () => { controlsIdle = false; });
+document.querySelectorAll('#views button[data-view]').forEach((b) => b.addEventListener('click', () => { controlsIdle = true; }));
 
 function animate() {
   requestAnimationFrame(animate);
@@ -187,18 +302,23 @@ function animate() {
     const dt = last.paused || last.error ? 0 : Math.min((performance.now() - lastWall) / 1000, 0.25) * last.speed;
     const psi = st.psi_deg + st.omega_deg_s * dt;
     T.spin.rotation.x = (90 - psi) * DEG;
-    T.yaw.rotation.z = (st.yaw_deg || 0) * DEG;
+    T.yaw.rotation.z = heading(yawNow);
     st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -p * DEG; });
+    const v = st.values;
     $('overlay').textContent = S.title + '\n' +
-      'rotor speed ' + fmt(st.values.rpm ?? 0) + ' rpm   pitch ' + fmt(st.pitch_deg[0]) + ' deg';
+      'rotor speed ' + fmt(v.rpm ?? 0) + ' rpm   pitch ' + fmt(st.pitch_deg[0]) + ' deg' +
+      (v.power_kW !== undefined ? '\npower ' + fmt(v.power_kW) + ' kW' : '') +
+      '\nnacelle position ' + fmt(yawNow) + ' deg';
+    drawCompass(st.wind_from_deg ?? yawNow);
   }
   controls.update();
   renderer.render(scene3, camera);
   drawCharts();
+  drawXY();
 }
 
 // ---------------------------------------------------------------------------
-// 3. Sidebar
+// 4. Right column: controls, signal table, capabilities, notes
 // ---------------------------------------------------------------------------
 function post(msg) {
   return fetch('/control', { method: 'POST', body: JSON.stringify(msg) }).then((r) => r.json());
@@ -225,82 +345,176 @@ function buildSidebar() {
     };
     $('inputs').appendChild(d);
   }
-  $('channels').innerHTML = '';
+  // the signal table, grouped by the family that provides each signal
+  const rows = [];
+  let fam = null;
   for (const [k, c] of Object.entries(setup.channels)) {
-    const d = document.createElement('div'); d.className = 'chan';
-    d.innerHTML = '<label><input type="checkbox" data-chan="' + k + '"> ' + c.label + ' ' + symbolHTML(c.sym) +
-      '</label><span><span class="val" data-val="' + k + '">-</span> ' + c.unit + '</span>';
-    $('channels').appendChild(d);
+    if ((c.family || '') !== fam) {
+      fam = c.family || '';
+      rows.push('<tr class="fam"><td colspan="3">' + (setup.families && setup.families[fam] ? setup.families[fam] : fam) + '</td></tr>');
+    }
+    rows.push('<tr><td><label><input type="checkbox" data-chan="' + k + '"> ' + c.label + ' ' + symbolHTML(c.sym) +
+      '</label></td><td class="val" data-val="' + k + '">-</td><td class="unit">' + c.unit + '</td></tr>');
   }
+  $('channels').innerHTML = rows.join('');
   document.querySelectorAll('[data-chan]').forEach((cb) => cb.onchange = rebuildCharts);
-  const first = document.querySelector('[data-chan]');
-  if (first) { first.checked = true; rebuildCharts(); }
+  for (const k of setup.plot_first || Object.keys(setup.channels).slice(0, 1)) {
+    const cb = document.querySelector('[data-chan="' + k + '"]');
+    if (cb) cb.checked = true;
+  }
+  rebuildCharts();
+  buildXY();
   const caps = setup.capabilities;
   const labels = Object.fromEntries((caps.all || []).map(([k, l]) => [k, l]));
   $('caps').innerHTML = caps.on.map((k) => '<div class="cap-on">&#10003; ' + (labels[k] || k) + '</div>').join('') +
     caps.next.map(([k, lab, miss]) => '<div class="cap-next">next: ' + lab + ' (' +
       (miss.length ? 'needs ' + miss.join(', ') : 'coming in a later windviz') + ')</div>').join('');
-  $('notes').innerHTML = S.notes.map((n) => '<li>' + n + '</li>').join('');
+  $('notes').innerHTML = S.notes.concat(setup.notes || []).map((n) => '<li>' + n + '</li>').join('');
 }
 
-// strip charts of the checked signals (simulated time on x; magnitudes from zero)
+// ---------------------------------------------------------------------------
+// 5. Time-history strips (below the turbine): one shared time axis, magnitudes from zero
+// ---------------------------------------------------------------------------
 let charts = [];
+const STRIP_H = 104;
 function rebuildCharts() {
   $('charts').innerHTML = '';
   charts = [];
   document.querySelectorAll('[data-chan]:checked').forEach((cb) => {
     const c = document.createElement('canvas');
-    c.className = 'chart'; c.width = 330 * devicePixelRatio; c.height = 120 * devicePixelRatio;
-    c.style.width = '330px'; c.style.height = '120px';
     $('charts').appendChild(c);
     charts.push([cb.dataset.chan, c]);
   });
+  sizeCharts();
+}
+function sizeCharts() {
+  const w = Math.max(200, $('charts').clientWidth);
+  for (const [, c] of charts) {
+    c.width = w * devicePixelRatio; c.height = STRIP_H * devicePixelRatio;
+    c.style.width = w + 'px'; c.style.height = STRIP_H + 'px';
+  }
 }
 function drawCharts() {
   const win = parseFloat($('window').value);
-  for (const [k, c] of charts) {
-    const g = c.getContext('2d'), s = devicePixelRatio, W = c.width, H = c.height;
+  let tEnd = 0;
+  for (const [k] of charts) { const h = hist[k] || []; if (h.length) tEnd = Math.max(tEnd, h[h.length - 1][0]); }
+  const t0 = Math.max(0, tEnd - win);
+  charts.forEach(([k, c]) => {
+    const g = c.getContext('2d'), s = devicePixelRatio;
     const ch = setup.channels[k], h = hist[k] || [];
     g.setTransform(s, 0, 0, s, 0, 0);
-    g.clearRect(0, 0, W, H);
-    const w = W / s, hh = H / s, L = 46, B = 22, top = 16;
-    const tEnd = h.length ? h[h.length - 1][0] : 0, t0 = Math.max(0, tEnd - win);
+    const w = c.width / s, hh = c.height / s, L = 58, B = 20, top = 18;
+    g.clearRect(0, 0, w, hh);
     const pts = h.filter((p) => p[0] >= t0 && p[1] !== null);
     let lo = 0, hi = 0;
     for (const p of pts) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
     if (hi - lo < 1e-12) hi = lo + 1;
     hi += 0.05 * (hi - lo);
-    const X = (t) => L + (w - L - 8) * (t - t0) / Math.max(win, 1e-9);
+    const X = (t) => L + (w - L - 12) * (t - t0) / Math.max(win, 1e-9);
     const Y = (v) => top + (hh - top - B) * (1 - (v - lo) / (hi - lo));
-    g.strokeStyle = '#99a4ae'; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(L, top); g.lineTo(L, hh - B); g.lineTo(w - 8, hh - B); g.stroke();
-    g.fillStyle = '#34495e'; g.font = '11px Georgia';
-    g.fillText(fmt(hi), 2, top + 4); g.fillText(fmt(lo), 2, hh - B);
-    g.fillText(t0.toFixed(0) + ' s', L, hh - 6); g.fillText(tEnd.toFixed(0) + ' s', w - 40, hh - 6);
-    g.font = '12px Georgia';
-    const [a, b] = symbolParts(ch.sym);
-    let x = L;
-    g.fillText(ch.label + ' ', x, 12); x += g.measureText(ch.label + ' ').width;
-    if (a) { g.font = 'italic 12px Georgia'; g.fillText(a, x, 12); x += g.measureText(a).width;
-             if (b) { g.font = '9px Georgia'; g.fillText(b, x, 15); x += g.measureText(b).width + 2; } }
-    g.font = '12px Georgia'; g.fillText(' [' + ch.unit + ']', x, 12);
-    g.strokeStyle = '#1f5f99'; g.lineWidth = 1.5; g.beginPath();
+    g.strokeStyle = '#e3e7eb'; g.lineWidth = 1; g.beginPath();      // light time grid every 1/5 window
+    for (let i = 1; i < 5; i++) { const x = L + (w - L - 12) * i / 5; g.moveTo(x, top); g.lineTo(x, hh - B); }
+    g.stroke();
+    g.strokeStyle = '#99a4ae'; g.beginPath(); g.moveTo(L, top); g.lineTo(L, hh - B); g.lineTo(w - 12, hh - B); g.stroke();
+    g.fillStyle = '#34495e'; g.font = '11px Georgia'; g.textAlign = 'right';
+    g.fillText(fmt(hi), L - 4, top + 4); g.fillText(fmt(lo), L - 4, hh - B);
+    g.textAlign = 'left';
+    g.fillText(t0.toFixed(0) + ' s', L, hh - 5);
+    g.textAlign = 'right'; g.fillText('time ' + tEnd.toFixed(0) + ' s', w - 12, hh - 5); g.textAlign = 'left';
+    drawLabel(g, L + 6, 13, ch.label, ch.sym, ch.unit);
+    g.strokeStyle = '#1f5f99'; g.lineWidth = 2; g.beginPath();
     pts.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
     g.stroke();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 6. x-y operating charts (right column): fixed curves from the setup, the current state as a dot
+//    with a short fading trail.  setup.xy = [{key, title, x: {label, sym, unit, chan}, y: {...},
+//    curves: [{label, x: [...], y: [...]}]}]
+// ---------------------------------------------------------------------------
+let xyCharts = [];
+const trail = {};
+function buildXY() {
+  $('xy').innerHTML = '';
+  xyCharts = [];
+  const list = setup.xy || [];
+  if (!list.length) { $('xy').innerHTML = '<div class="hint">none yet: they come with the steady operating point (families T and C)</div>'; return; }
+  for (const spec of list) {
+    const c = document.createElement('canvas');
+    const w = 300, h = 200;
+    c.width = w * devicePixelRatio; c.height = h * devicePixelRatio; c.style.width = w + 'px'; c.style.height = h + 'px';
+    $('xy').appendChild(c);
+    xyCharts.push([spec, c]);
+    trail[spec.key] = [];
+  }
+}
+function drawXY() {
+  if (!last) return;
+  const v = last.state.values;
+  for (const [spec, c] of xyCharts) {
+    const g = c.getContext('2d'), s = devicePixelRatio, w = c.width / s, hh = c.height / s;
+    g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, hh);
+    const L = 46, B = 34, top = 22, Rm = 10;
+    let xmax = 0, ymax = 0, xmin = 0, ymin = 0;
+    for (const cv of spec.curves) {
+      for (const x of cv.x) { xmax = Math.max(xmax, x); xmin = Math.min(xmin, x); }
+      for (const y of cv.y) { if (y !== null) { ymax = Math.max(ymax, y); ymin = Math.min(ymin, y); } }
+    }
+    if (spec.x.max !== undefined) xmax = spec.x.max;
+    if (spec.y.max !== undefined) ymax = spec.y.max;
+    if (spec.y.min !== undefined) ymin = spec.y.min;
+    ymax += 0.05 * (ymax - ymin || 1);
+    const X = (x) => L + (w - L - Rm) * (x - xmin) / ((xmax - xmin) || 1);
+    const Y = (y) => top + (hh - top - B) * (1 - (y - ymin) / ((ymax - ymin) || 1));
+    g.strokeStyle = '#99a4ae'; g.lineWidth = 1; g.beginPath();
+    g.moveTo(L, top); g.lineTo(L, hh - B); g.lineTo(w - Rm, hh - B); g.stroke();
+    if (ymin < 0) { g.strokeStyle = '#d5dbe0'; g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(w - Rm, Y(0)); g.stroke(); }
+    g.fillStyle = '#34495e'; g.font = '11px Georgia'; g.textAlign = 'right';
+    g.fillText(fmt(ymax), L - 3, top + 4); g.fillText(fmt(ymin), L - 3, hh - B);
+    g.textAlign = 'center'; g.fillText(fmt(xmin), L, hh - B + 12); g.fillText(fmt(xmax), w - Rm, hh - B + 12);
+    g.textAlign = 'left';
+    drawLabel(g, L, hh - 6, spec.x.label, spec.x.sym, spec.x.unit, 11);
+    drawLabel(g, 4, 13, spec.y.label, spec.y.sym, spec.y.unit, 11);
+    const cols = ['#5d6d7e', '#a9b4be', '#c8cfd6'];
+    spec.curves.forEach((cv, i) => {
+      g.strokeStyle = cols[Math.min(i, cols.length - 1)]; g.lineWidth = 1.6; g.beginPath();
+      let on = false;
+      cv.x.forEach((x, j) => {
+        const y = cv.y[j];
+        if (y === null) { on = false; return; }
+        if (on) g.lineTo(X(x), Y(y)); else { g.moveTo(X(x), Y(y)); on = true; }
+      });
+      g.stroke();
+    });
+    const xv = v[spec.x.chan], yv = v[spec.y.chan];
+    const tr = trail[spec.key];
+    if (xv !== null && xv !== undefined && yv !== null && yv !== undefined) {
+      const lastPt = tr[tr.length - 1];
+      if (!lastPt || lastPt[0] !== xv || lastPt[1] !== yv) { tr.push([xv, yv]); if (tr.length > 90) tr.shift(); }
+      tr.forEach(([a, b], i) => {
+        g.fillStyle = 'rgba(192,57,43,' + (0.08 + 0.5 * i / tr.length).toFixed(2) + ')';
+        g.beginPath(); g.arc(X(a), Y(b), 2.5, 0, 2 * Math.PI); g.fill();
+      });
+      g.fillStyle = '#c0392b'; g.strokeStyle = '#fff'; g.lineWidth = 2;
+      g.beginPath(); g.arc(X(xv), Y(yv), 5, 0, 2 * Math.PI); g.fill(); g.stroke();
+    }
   }
 }
 
 // ---------------------------------------------------------------------------
-// 4. Start
+// 7. Start
 // ---------------------------------------------------------------------------
 Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').then((r) => r.json())])
   .then(([sc, su]) => {
     S = sc; setup = su;
+    if (su.yaw0_deg !== undefined) yawNow = su.yaw0_deg;
     resize();
     buildTurbine(sc);
     buildSidebar();
     const v = new URLSearchParams(location.search).get('view');   // e.g. /?view=hub
     if (v) setView(v);
+    if (new URLSearchParams(location.search).get('full')) toggleFull();
     const es = new EventSource('/stream');
     es.onmessage = (e) => onFrame(JSON.parse(e.data));
     es.onerror = () => { $('status').textContent = 'lost the connection to Python (is windviz still running?)'; };

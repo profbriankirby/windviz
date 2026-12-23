@@ -3,6 +3,11 @@
   windviz live view: the page served by windviz.live.server.  It draws the turbine (three.js,
   MIT license, shipped in this folder) and shows the signals the Python engine streams.
   Nothing here computes physics: every number comes from the Python side.
+
+  Layout (windviz PLAN decision 9c): the turbine top left (60 % x 60 % by default), wide
+  time-history strips below it on one time axis, and a right column with the controls, the table
+  of every signal (check one to plot it), x-y charts with the current state as a moving dot, what
+  is unlocked and notes.  Both dividers can be dragged; the F key shows the turbine alone.
 -->
 <html lang="en">
 <head>
@@ -16,17 +21,40 @@
 <body>
 <div id="view">
   <div id="overlay"></div>
+  <canvas id="compass" width="96" height="96" title="north (red) and the wind (blue arrow: where it blows to)"></canvas>
   <div id="views">
-    <button data-view="three_quarter">3/4</button>
-    <button data-view="upwind">from upwind</button>
-    <button data-view="side">side</button>
-    <button data-view="hub">hub</button>
-    <button data-view="ground">from the ground</button>
+    <span class="vgroup">to the wind:
+      <button data-view="three_quarter">3/4</button>
+      <button data-view="upwind">upwind</button>
+      <button data-view="side">side</button>
+      <button data-view="hub">hub</button>
+      <button data-view="ground">ground</button>
+    </span>
+    <span class="vgroup">from the:
+      <button data-view="N" title="from the north, looking south">N</button>
+      <button data-view="E" title="from the east, looking west">E</button>
+      <button data-view="S" title="from the south, looking north">S</button>
+      <button data-view="W" title="from the west, looking east">W</button>
+    </span>
+    <button id="full" title="show the turbine alone (key F)">full screen (F)</button>
   </div>
 </div>
+<div id="hsplit" class="split" title="drag to resize"></div>
+<div id="band">
+  <div id="bandhead">
+    <b>Time histories</b>
+    <span class="hint">check signals in the table at right</span>
+    <label>window
+      <select id="window">
+        <option value="10">10 s</option><option value="30" selected>30 s</option>
+        <option value="120">2 min</option><option value="600">10 min</option>
+      </select></label>
+  </div>
+  <div id="charts"></div>
+</div>
+<div id="vsplit" class="split" title="drag to resize"></div>
 <aside id="side">
   <h1 id="title">windviz live</h1>
-  <table id="facts"></table>
   <div id="status">connecting...</div>
   <div id="error" hidden></div>
   <div class="row">
@@ -43,14 +71,12 @@
   </div>
   <h2>Settings</h2>
   <div id="inputs"></div>
-  <h2>Signals <span class="hint">(check to plot)</span></h2>
-  <div class="row"><label>window
-    <select id="window">
-      <option value="10">10 s</option><option value="30" selected>30 s</option>
-      <option value="120">2 min</option><option value="600">10 min</option>
-    </select></label></div>
-  <div id="channels"></div>
-  <div id="charts"></div>
+  <h2>Signals <span class="hint">(check to plot below the turbine)</span></h2>
+  <table id="channels"></table>
+  <h2>Operating charts</h2>
+  <div id="xy"></div>
+  <h2>Turbine</h2>
+  <table id="facts"></table>
   <h2>Unlocked by your homework</h2>
   <div id="caps"></div>
   <h2>Notes</h2>

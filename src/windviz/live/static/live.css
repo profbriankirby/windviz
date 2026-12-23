@@ -1,28 +1,52 @@
-/* windviz live view: layout and colors (served by windviz.live.server) */
+/* windviz live view: layout and colors (served by windviz.live.server)
+   Grid: turbine (top left) | divider | right column
+         divider             |         |
+         time-history band   |         |
+   --left and --top are set by dragging the dividers (live.js). */
 html, body { margin: 0; height: 100%; font-family: Georgia, "Times New Roman", serif; color: #1d2733; }
-body { display: flex; }
-#view { flex: 1; position: relative; min-width: 0; background: #cfe0ee; }
-#view canvas { display: block; }
-#overlay { position: absolute; left: 12px; top: 10px; font-size: 14px; background: rgba(255,255,255,0.75);
-           padding: 6px 10px; border-radius: 4px; pointer-events: none; white-space: pre; }
-#views { position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; }
-#side { width: 360px; overflow-y: auto; padding: 10px 14px; background: #f6f7f8; border-left: 1px solid #ccd3da;
-        font-size: 14px; }
-h1 { font-size: 18px; margin: 4px 0 8px; }
-h2 { font-size: 15px; margin: 16px 0 6px; border-bottom: 1px solid #d5dbe0; }
+body { display: grid; height: 100vh; overflow: hidden;
+       grid-template-columns: var(--left, 60%) 6px minmax(260px, 1fr);
+       grid-template-rows: var(--top, 60%) 6px minmax(80px, 1fr); }
+#view { grid-row: 1; grid-column: 1; position: relative; min-width: 0; min-height: 0; background: #cfe0ee; overflow: hidden; }
+#view canvas:not(#compass) { display: block; }
+#hsplit { grid-row: 2; grid-column: 1; cursor: row-resize; }
+#band { grid-row: 3; grid-column: 1; overflow-y: auto; background: #fbfbfa; min-height: 0; }
+#vsplit { grid-row: 1 / 4; grid-column: 2; cursor: col-resize; }
+#side { grid-row: 1 / 4; grid-column: 3; overflow-y: auto; padding: 8px 12px; background: #f6f7f8; font-size: 14px; min-width: 0; }
+.split { background: #ccd3da; }
+.split:hover { background: #9fb0bf; }
+body.full #view { grid-row: 1 / 4; grid-column: 1 / 4; }
+body.full #hsplit, body.full #band, body.full #vsplit, body.full #side { display: none; }
+
+#overlay { position: absolute; left: 10px; top: 8px; font-size: 13px; background: rgba(255,255,255,0.75);
+           padding: 5px 9px; border-radius: 4px; pointer-events: none; white-space: pre; }
+#compass { position: absolute; right: 8px; top: 8px; width: 96px; height: 96px; pointer-events: none; }
+#views { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.vgroup { background: rgba(255,255,255,0.7); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
+#views button { font-size: 12px; padding: 1px 7px; }
+
+#bandhead { position: sticky; top: 0; background: #fbfbfa; display: flex; gap: 14px; align-items: center;
+            padding: 4px 10px; border-bottom: 1px solid #e1e5e9; font-size: 13px; z-index: 1; }
+#charts canvas { display: block; }
+
+h1 { font-size: 17px; margin: 2px 0 6px; }
+h2 { font-size: 14px; margin: 14px 0 5px; border-bottom: 1px solid #d5dbe0; }
 .hint { font-weight: normal; color: #6b7782; font-size: 12px; }
-table#facts { border-collapse: collapse; width: 100%; }
-table#facts td { padding: 1px 4px; }
+table#facts, table#channels { border-collapse: collapse; width: 100%; }
+table#facts td, table#channels td { padding: 1px 4px; }
 table#facts td:last-child { text-align: right; }
-#status { margin: 8px 0; color: #34495e; }
+table#channels td.val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table#channels td.unit { color: #4a5560; white-space: nowrap; }
+table#channels tr.fam td { color: #6b7782; font-size: 12px; padding-top: 5px; }
+#status { margin: 6px 0; color: #34495e; font-size: 13px; }
 #error { background: #fdecea; color: #8a1c13; padding: 6px; border-radius: 4px; white-space: pre-wrap; }
 .row { display: flex; gap: 8px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 button { font: inherit; padding: 2px 10px; cursor: pointer; }
-.input { margin: 6px 0; }
+.input { margin: 5px 0; }
 .input input[type=range] { width: 100%; }
-.chan { display: flex; justify-content: space-between; padding: 1px 0; }
+.chan { display: flex; justify-content: space-between; }
 .chan .val { font-variant-numeric: tabular-nums; }
-.chart { margin: 6px 0; background: #fff; border: 1px solid #d5dbe0; }
+#xy canvas { display: block; margin: 4px 0; background: #fff; border: 1px solid #d5dbe0; }
 .cap-on { color: #1e6b33; }
 .cap-next { color: #6b7782; }
 ul#notes { padding-left: 18px; color: #4a5560; }
