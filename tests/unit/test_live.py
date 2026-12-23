@@ -142,3 +142,82 @@ def test_server_endpoints():
     assert json.loads(urllib.request.urlopen(req).read())["reply"] == "ok"
     assert eng.speed == 5.0
     eng.stop()
+
+
+# ---------------------------------------------------------------------------
+# 4. Step 02: the steady operating point from a family-C function
+# ---------------------------------------------------------------------------
+# A TOY operating_points (not the course's method): a fixed tip-speed ratio of 7 below rated, the
+# rated speed and a pitch that grows with the wind above it, parked outside cut-in / cut-out.  It
+# only has to return the six outputs with the right shapes, so the live view's plumbing is tested.
+TOY_C = '''
+import numpy as np
+def operating_points(U_m_s, turbine):
+    U = np.asarray(U_m_s, float)
+    R, Wr = turbine["R_m"], turbine["rotor_speed_rated_rad_s"]
+    run = (U >= turbine["cut_in_m_s"]) & (U <= turbine["cut_out_m_s"])
+    Om = np.where(run, np.minimum(7.0 * U / R, Wr), 0.0)
+    P = np.where(run, np.minimum(5e3 * U ** 3, turbine["rated_power_W"]), 0.0)
+    three = run & (P >= turbine["rated_power_W"])
+    pitch = np.where(run, np.where(three, 2.0 * (U - 11.0), 0.0), turbine["feather_deg"])
+    return {"pitch_deg": pitch.tolist(), "Omega_rad_s": Om.tolist(), "P_elec_W": P.tolist(),
+            "brake_on": (~run).astype(int).tolist(), "region": np.where(run, np.where(three, 3, 2), 0).tolist(),
+            "Cp": np.where(run, 0.4, 0.0).tolist()}
+'''
+
+
+def _package(tmp_path, code):
+    pkg = tmp_path / "windpower"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "operating_point.py").write_text(code)
+    # the C case's turbine refers to the package's table file: a tiny toy table (not real data)
+    (pkg / "data" / "tables").mkdir(parents=True)
+    (pkg / "data" / "tables" / "NREL5MW.json").write_text(json.dumps(
+        {"lambda": [2.0, 7.0, 12.0], "pitch_deg": [0.0, 10.0], "Cp": [[0.2, 0.1], [0.45, 0.2], [0.3, 0.0]]}))
+    return pkg
+
+
+def _caps_with_steady():
+    c = capabilities.detect(None)
+    return dict(c, on=c["on"] + ["steady_point"])
+
+
+def test_steady_source_from_a_c_function(tmp_path):
+    """make_source runs the C function once and builds a SteadyOperation: parked below cut-in,
+    region 2 at 8 m/s with lambda = Omega R / U, rated power above rated, feathered above cut-out."""
+    pkg = _package(tmp_path, TOY_C)
+    d, sc, _, _ = live.build("NREL5MW")
+    src, xy, notes, label = live.make_source(d, sc, _caps_with_steady(), str(pkg), U=8.0)
+    assert isinstance(src, sources.SteadyOperation), notes
+    assert {s["key"] for s in xy} >= {"power", "rpm", "pitch"}
+    p2 = src.point(1.0)
+    assert p2["region"] == 0 and p2["Omega_rad_s"] == 0 and p2["P_elec_W"] == 0
+    p8 = src.point(8.0)
+    assert p8["region"] == 2
+    assert p8["lambda"] == pytest.approx(p8["Omega_rad_s"] * sc["R_m"] / 8.0)
+    assert src.point(18.0)["region"] == 3
+    assert src.point(18.0)["P_elec_W"] == pytest.approx(src.S["turbine"]["rated_power_W"], rel=1e-3)
+    assert src.point(27.0)["pitch_deg"] == pytest.approx(src.S["turbine"]["feather_deg"])
+    st = src.step()
+    assert st["values"]["U"] == pytest.approx(8.0) and st["yaw_deg"] == pytest.approx(225.0)
+    src.set("ramp", 3.0)                               # 3 m/s per minute: 0.05 m/s per second
+    for _ in range(int(round(1.0 / src.dt_s))):
+        src.step()
+    assert src.U == pytest.approx(8.05, abs=1e-6)
+    json.dumps(xy)                                     # the page receives it as JSON
+
+
+def test_steady_falls_back_without_a_working_c(tmp_path):
+    """A C function that raises, a missing package, or your own rotor: step 01's constant speed,
+    with a note saying why -- never an exception."""
+    bad = _package(tmp_path, "def operating_points(U_m_s, turbine):\n    raise ValueError('not yet')\n")
+    d, sc, _, _ = live.build("NREL5MW")
+    src, xy, notes, _ = live.make_source(d, sc, _caps_with_steady(), str(bad))
+    assert isinstance(src, sources.ConstantSpeed) and xy == []
+    assert any("not yet" in n for n in notes)
+    src, _, notes, _ = live.make_source(d, sc, _caps_with_steady(), str(tmp_path / "nowhere"))
+    assert isinstance(src, sources.ConstantSpeed)
+    stud = dict(d, name="your_rotor")
+    src, _, notes, _ = live.make_source(stud, sc, _caps_with_steady(), str(bad))
+    assert isinstance(src, sources.ConstantSpeed) and any("published turbine" in n for n in notes)

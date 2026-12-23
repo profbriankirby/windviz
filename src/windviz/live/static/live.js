@@ -282,6 +282,9 @@ function onFrame(f) {
   for (const [k, v] of Object.entries(st.values)) {
     const el = document.querySelector('[data-val="' + k + '"]');
     if (el) el.textContent = fmt(v);
+    // a setting the source also reports (e.g. the wind speed under a ramp): the slider follows it
+    const sl = document.querySelector('input[data-input="' + k + '"]');
+    if (sl && sl !== document.activeElement && v !== null) { sl.value = v; $('in_' + k).textContent = fmt(v); }
   }
   if (st.yaw_deg !== undefined && st.yaw_deg !== null) {
     const changed = Math.abs(st.yaw_deg - yawNow) > 1e-9;
@@ -307,7 +310,9 @@ function animate() {
     const v = st.values;
     $('overlay').textContent = S.title + '\n' +
       'rotor speed ' + fmt(v.rpm ?? 0) + ' rpm   pitch ' + fmt(st.pitch_deg[0]) + ' deg' +
-      (v.power_kW !== undefined ? '\npower ' + fmt(v.power_kW) + ' kW' : '') +
+      (v.U !== undefined ? '\nwind ' + fmt(v.U) + ' m/s' : '') +
+      (v.power_MW !== undefined ? '   power ' + fmt(v.power_MW) + ' MW' : '') +
+      (v.region !== undefined ? '   ' + ({0: 'parked', 2: 'region 2 (below rated)', 3: 'region 3 (above rated)'}[v.region] ?? ('region ' + v.region)) : '') +
       '\nnacelle position ' + fmt(yawNow) + ' deg';
     drawCompass(st.wind_from_deg ?? yawNow);
   }
@@ -335,7 +340,7 @@ function buildSidebar() {
     const d = document.createElement('div'); d.className = 'input';
     d.innerHTML = '<div class="chan"><span>' + inp.label + ' [' + inp.unit + ']</span><span class="val" id="in_' +
       inp.key + '">' + inp.value + '</span></div><input type="range" min="' + inp.min + '" max="' + inp.max +
-      '" step="' + inp.step + '" value="' + inp.value + '">';
+      '" step="' + inp.step + '" value="' + inp.value + '" data-input="' + inp.key + '">';
     const r = d.querySelector('input');
     let pending = null;
     r.oninput = () => {
@@ -425,6 +430,10 @@ function drawCharts() {
     g.strokeStyle = '#1f5f99'; g.lineWidth = 2; g.beginPath();
     pts.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
     g.stroke();
+    if (pts.length) {                                  // the newest value as a dot, with its number
+      const p = pts[pts.length - 1];
+      g.fillStyle = '#1f5f99'; g.beginPath(); g.arc(X(p[0]), Y(p[1]), 3, 0, 2 * Math.PI); g.fill();
+    }
   });
 }
 
@@ -442,7 +451,7 @@ function buildXY() {
   if (!list.length) { $('xy').innerHTML = '<div class="hint">none yet: they come with the steady operating point (families T and C)</div>'; return; }
   for (const spec of list) {
     const c = document.createElement('canvas');
-    const w = 300, h = 200;
+    const w = Math.max(260, Math.min(460, $('xy').clientWidth - 4)), h = 210;
     c.width = w * devicePixelRatio; c.height = h * devicePixelRatio; c.style.width = w + 'px'; c.style.height = h + 'px';
     $('xy').appendChild(c);
     xyCharts.push([spec, c]);
@@ -455,7 +464,7 @@ function drawXY() {
   for (const [spec, c] of xyCharts) {
     const g = c.getContext('2d'), s = devicePixelRatio, w = c.width / s, hh = c.height / s;
     g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, w, hh);
-    const L = 46, B = 34, top = 22, Rm = 10;
+    const L = 46, B = 34, top = 32, Rm = 10;
     let xmax = 0, ymax = 0, xmin = 0, ymin = 0;
     for (const cv of spec.curves) {
       for (const x of cv.x) { xmax = Math.max(xmax, x); xmin = Math.min(xmin, x); }
@@ -472,10 +481,13 @@ function drawXY() {
     if (ymin < 0) { g.strokeStyle = '#d5dbe0'; g.beginPath(); g.moveTo(L, Y(0)); g.lineTo(w - Rm, Y(0)); g.stroke(); }
     g.fillStyle = '#34495e'; g.font = '11px Georgia'; g.textAlign = 'right';
     g.fillText(fmt(ymax), L - 3, top + 4); g.fillText(fmt(ymin), L - 3, hh - B);
-    g.textAlign = 'center'; g.fillText(fmt(xmin), L, hh - B + 12); g.fillText(fmt(xmax), w - Rm, hh - B + 12);
+    g.textAlign = 'center'; g.fillText(fmt(xmin), L, hh - B + 12);
+    g.textAlign = 'right'; g.fillText(fmt(xmax), w - Rm, hh - B + 12);
     g.textAlign = 'left';
     drawLabel(g, L, hh - 6, spec.x.label, spec.x.sym, spec.x.unit, 11);
     drawLabel(g, 4, 13, spec.y.label, spec.y.sym, spec.y.unit, 11);
+    if (spec.note) { g.font = '10px Georgia'; g.fillStyle = '#6b7782'; g.textAlign = 'right';
+                     g.fillText(spec.note, w - Rm, 26); g.textAlign = 'left'; g.fillStyle = '#34495e'; }
     const cols = ['#5d6d7e', '#a9b4be', '#c8cfd6'];
     spec.curves.forEach((cv, i) => {
       g.strokeStyle = cols[Math.min(i, cols.length - 1)]; g.lineWidth = 1.6; g.beginPath();

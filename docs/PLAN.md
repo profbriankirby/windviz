@@ -17,6 +17,7 @@
 | 9a | Modular and crash-proof: each capability names the families it needs (live/capabilities.py) and appears only when they pass; a missing or broken windpower folder falls back to the published turbines; a source that raises pauses the run with its message, a NaN signal is sent as null -- the view never stops for a half-finished function | User, 2026-12-23 |
 | 9b | Build-up scripts live outside this repository in SCRIPTS/windviz_buildup (01_spinning_turbine.py, ...): each adds one layer and uses only the windviz API.  Step 01 (done 2026-12-23): published geometry exported from the windIO descriptions (tools/export_turbines.py -> data/turbines), constant-speed source, the page | User, 2026-12-23 |
 | 9c | Page layout: the turbine top left (60 % x 60 % by default), time histories below it as wide strips on one shared time axis, a right column with controls, the signal table (grouped by family; check to plot), x-y operating charts with the current state as a moving dot and a fading trail, capabilities, notes; draggable dividers; F shows the turbine alone.  Compass: the scene is east-north-up with a compass rose; a source's yaw_deg is the NACELLE POSITION (compass direction the rotor faces, deg clockwise from north, SCADA convention), default 225 deg (wind from the southwest); camera views relative to the wind (3/4, upwind, side, hub, ground) turn with the nacelle, and N, E, S, W look from that compass point | User, 2026-12-23 |
+| 9d | Step 02, the steady operating point: windviz.live.homework calls the student's family-C operating_points ONCE at start-up on wind speeds 0-30 m/s (0.2 m/s steps plus both sides of cut-in and cut-out; about 0.03 s per speed) and, when T passes too, performance_tables on lambda 1-24 x pitch -2..32 deg for C_T; sources.SteadyOperation interpolates while the view runs (no dynamics yet).  Both run on the published turbine's data in the student's own package and the public visible cases, so any passing C or T version serves either turbine and windviz holds no answers.  Capabilities: steady_point [C], rotor_thrust [C, T].  Your own rotor (B) keeps step 01's constant speed (no rated power or speed limits) | User, 2026-12-23 |
 | 6 | Cases with a whole-turbine simulation (family H's closed loop) are run through the course's simulation module, vendored from the courseware (tools/vendor_course.py -> windviz.course); a family passes when every closed-loop case earns full marks | The dashboard needs the student's controller in the loop |
 
 ## Layout
@@ -41,7 +42,7 @@
     tools/export_turbines.py  published turbine geometry (windIO) into data/turbines (instructor)
 
 ## Queue
-- Live view build-up (decision 9b): 02 steady operating point (T, C); 03 your torque law in
+- Live view build-up (decision 9b): 02 steady operating point (C; thrust with T) done 2026-12-23; 03 your torque law in
   turbulence, real-time loop (E); 04 start-up and shut-down, pitch on the blades (F, G, H); 05 the
   signal menu for everything so far; 06 loads, root strain, tower motion (I, J, N, R; turbine_dynamics
   for instructor runs); 07 IPC and yaw (S, U); 08 running fatigue and cost (Q, AA); 09 a day hour by
