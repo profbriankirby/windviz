@@ -354,7 +354,7 @@ function buildSidebar() {
   $('inputs').innerHTML = '';
   for (const inp of setup.inputs) {
     const d = document.createElement('div'); d.className = 'input';
-    d.innerHTML = '<div class="chan"><span>' + inp.label + ' [' + inp.unit + ']</span><span class="val" id="in_' +
+    d.innerHTML = '<div class="chan"><span>' + inp.label + (inp.unit ? ' [' + inp.unit + ']' : '') + '</span><span class="val" id="in_' +
       inp.key + '">' + inp.value + '</span></div><input type="range" min="' + inp.min + '" max="' + inp.max +
       '" step="' + inp.step + '" value="' + inp.value + '" data-input="' + inp.key + '">';
     const r = d.querySelector('input');

@@ -17,7 +17,16 @@ Functions (each returns (result, None) or (None, why); none of them raises):
                                       lambda = Omega R / U and pitch (deg)
   given_cp_table(pkg, turbine)        the performance table that ships with the package
                                       (windpower/data/tables/<turbine>.json: given data, the table
-                                      family C's operating_points reads)
+                                      family C's operating_points reads): Cp, and CQ, CT
+  turbine_sheet(pkg, turbine)         the package's turbine data sheet (windpower/data/turbines):
+                                      inertia, torque-law constants, generator efficiency, ...
+  torque_stepper(pkg, sheet)          family E, torque_step(state, Omega_meas_rad_s, pitch_deg,
+                                      dt_s, params): your sampled torque controller, checked on a
+                                      short speed ramp; returned with the sheet's torque-law params
+  generator_curve(pkg, params, Om)    family E, generator_torque: your static torque law at pitch 0
+                                      on rotor speeds Om (rad/s), for the torque-speed chart
+  turbulence_bank(turbine)            rotor-averaged turbulent winds from the public visible cases of
+                                      the course's capstone (control H), normalized (see there)
 Units: SI, angles in deg, rotor speed in rad/s.  Packages: numpy.
 """
 
@@ -112,8 +121,11 @@ def given_cp_table(pkg, turbine):
     """The package's own performance table for `turbine` (given data), or None."""
     try:
         d = json.loads((Path(pkg) / "data" / "tables" / ("%s.json" % turbine)).read_text(encoding="utf-8"))
-        return {"lambda": np.asarray(d["lambda"], float), "pitch_deg": np.asarray(d["pitch_deg"], float),
-                "Cp": np.asarray(d["Cp"], float)}, None
+        tab = {"lambda": np.asarray(d["lambda"], float), "pitch_deg": np.asarray(d["pitch_deg"], float)}
+        for k in ("Cp", "CQ", "CT"):
+            if k in d:
+                tab[k] = np.asarray(d[k], float)
+        return tab, None
     except Exception as e:
         return None, "no performance table for the %s in your package (%s)" % (turbine, e)
 
@@ -129,3 +141,92 @@ def bilinear(tab, key, lam, pitch):
     ty = (y - P[j]) / (P[j + 1] - P[j])
     return float((1 - tx) * (1 - ty) * Z[i, j] + tx * (1 - ty) * Z[i + 1, j]
                  + (1 - tx) * ty * Z[i, j + 1] + tx * ty * Z[i + 1, j + 1])
+
+
+def turbine_sheet(pkg, turbine):
+    """The package's turbine data sheet for `turbine` (given data), or None."""
+    try:
+        return json.loads((Path(pkg) / "data" / "turbines" / ("%s.json" % turbine)).read_text(encoding="utf-8")), None
+    except Exception as e:
+        return None, "no turbine data sheet for the %s in your package (%s)" % (turbine, e)
+
+
+def torque_stepper(pkg, sheet):
+    """Your family-E torque_step and the sheet's torque-law params, after a short check: 40 samples
+    of a speed ramp from below cut-in to above rated must give finite, non-positive torques
+    (Q_gen <= 0: the generator brakes the rotor) and carry the state from sample to sample."""
+    try:
+        mod = _module(pkg, "E")
+        if mod is None:
+            return None, "no torque_law.py in your windpower folder"
+        fn = getattr(mod, "torque_step", None)
+        if not callable(fn):
+            return None, "your torque_law.py has no torque_step (the live loop calls it once per step)"
+        params = dict(sheet["torque_law"])
+        state = None
+        for Om in np.linspace(0.3, 1.3, 40) * params["Omega_rated_rad_s"]:
+            out, state = fn(state, float(Om), 0.0, 0.05, params)
+            q = float(out["Q_gen_Nm"])
+            if not np.isfinite(q) or q > 1e-6 * params["Q_max_Nm"]:
+                return None, "your torque_step returned Q_gen_Nm = %r on a speed ramp (it must be <= 0)" % q
+        return (fn, params), None
+    except Exception as e:
+        return None, "could not run your torque_step (%s: %s)" % (type(e).__name__, e)
+
+
+def generator_curve(pkg, params, Om):
+    """Your generator_torque (family E) at pitch 0 on rotor speeds Om (rad/s): (Q_gen_Nm, region)."""
+    try:
+        mod = _module(pkg, "E")
+        out = mod.generator_torque([float(x) for x in Om], [0.0] * len(Om), params)
+        return (np.asarray(out["Q_gen_Nm"], float), np.asarray(out["region"], float)), None
+    except Exception as e:
+        return None, "could not run your generator_torque (%s: %s)" % (type(e).__name__, e)
+
+
+def sigma_iec(U, I_ref=0.14):
+    """Standard deviation of the hub-height wind (m/s) in the IEC normal turbulence model:
+    sigma_1 = I_ref (0.75 U + 5.6 m/s), I_ref = 0.14 for turbulence class B (IEC 61400-1 ed. 3,
+    6.3.1.3)."""
+    return I_ref * (0.75 * np.asarray(U, float) + 5.6)
+
+
+def turbulence_bank(turbine):
+    """Turbulent rotor-averaged winds for the live loop, taken from the public visible cases of the
+    capstone (control H: 'turbulence, mean X m/s', 5 min each at 0.05 s) for `turbine` (or the
+    other published turbine if it has none).  Each wind U(t) with mean Ubar is normalized as
+        f(t) = (U(t) - Ubar) / sigma_1(Ubar)       (sigma_1: sigma_iec)
+    so the live loop can rebuild a wind at any mean speed U and turbulence scale s,
+        U(t) = U + s sigma_1(U) f(t),
+    keeping the case's own rotor averaging (the rotor-averaged wind varies less than the hub point).
+    The last 10 s are cross-faded into the first 10 s, so each record loops without a jump.
+    Returns ({"dt_s", "means": [Ubar...], "f": [array...]}, None) or (None, why)."""
+    try:
+        from windviz import cases
+        found = {}
+        for want in (turbine,) + tuple(x for x in TURBINES if x != turbine):
+            for v in cases.families().get("H", {}).get("versions", []):
+                for c in cases.visible(v):
+                    if c["function"] != "controller_step" or "turbulence, mean" not in c.get("name", ""):
+                        continue
+                    if _ref_name(c["inputs"].get("sheet")) != want:
+                        continue
+                    U = np.asarray(c["inputs"]["U_rotor"], float)
+                    found[round(float(U.mean()), 1)] = (U, float(c["inputs"]["dt_s"]))
+            if found:
+                break
+        if not found:
+            return None, "no turbulent winds among the visible cases (family H): the wind is steady"
+        means, fs, dt = [], [], None
+        for Ubar in sorted(found):
+            U, dt = found[Ubar]
+            f = (U - Ubar) / sigma_iec(Ubar)
+            N = int(round(10.0 / dt))
+            w = np.linspace(0.0, 1.0, N)
+            g = f[:f.size - N].copy()
+            g[:N] = w * f[:N] + (1.0 - w) * f[f.size - N:]
+            means.append(Ubar)
+            fs.append(g)
+        return {"dt_s": dt, "means": means, "f": fs}, None
+    except Exception as e:
+        return None, "could not read the turbulent winds (%s: %s)" % (type(e).__name__, e)

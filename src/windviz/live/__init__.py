@@ -57,17 +57,21 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
     return d, mesh.scene(d), caps, notes
 
 
-def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None):
-    """The richest source your unlocked capabilities allow, never failing:
-      steady_point (family C) on a published turbine -> sources.SteadyOperation, with your C_T and
-                                                        thrust when rotor_thrust (C and T) is on
-      otherwise                                      -> sources.ConstantSpeed
+def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
+    """The richest source your unlocked capabilities allow (up to build-up step `step`; None: all),
+    never failing:
+      torque_control (C and E) on a published turbine -> sources.TorqueLoop: your torque_step
+                                                         flying the rotor in turbulence (step 03)
+      steady_point (family C) on a published turbine  -> sources.SteadyOperation, with your C_T and
+                                                         thrust when rotor_thrust (C and T) is on
+      otherwise                                       -> sources.ConstantSpeed
     Returns (source, x-y chart specs, notes, label).  log(text) receives progress lines."""
     import numpy as np
     say = log or (lambda s: None)
     notes = []
     R, B = sc["R_m"], d["B"]
-    if "steady_point" in caps["on"]:
+    top = 99 if step is None else int(step)
+    if "steady_point" in caps["on"] and top >= 2:
         pkg = None
         try:
             from windviz import student
@@ -97,6 +101,11 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                     if ct is None:
                         notes.append(why + ": thrust not shown")
                 cp, _ = homework.given_cp_table(pkg, d["name"])
+                if "torque_control" in caps["on"] and top >= 3:
+                    loop, why = _torque_loop(pkg, d, R, B, S, cp, ct, U, yaw_deg, say)
+                    if loop is not None:
+                        return loop + (notes, "your torque law in turbulence (build-up step 03)")
+                    notes.append(why + ": showing the steady operating point instead")
                 src = sources.SteadyOperation(R, B, S, ct=ct, U0=U, yaw_deg=yaw_deg)
                 return src, src.xy(cp), notes, "steady operating point (build-up step 02)"
     if rpm is None:                        # rated speed, or a tip speed of 70 m/s for your rotor
@@ -106,7 +115,32 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
     return src, [], notes, "constant rotor speed (build-up step 01)"
 
 
-FAMILY_LABELS = {"": "kinematics", "C": "your operating point (family C)", "T": "your performance tables (family T)"}
+def _torque_loop(pkg, d, R, B, S, table, ct, U, yaw_deg, say):
+    """Step 03's source, or (None, why): your torque_step (E) on the package's turbine sheet and
+    table, the turbulent winds of the visible capstone cases, your C schedule for the stand-in pitch."""
+    import numpy as np
+    sheet, why = homework.turbine_sheet(pkg, d["name"])
+    if sheet is None:
+        return None, why
+    if table is None or "CQ" not in table:
+        return None, "the package's performance table has no C_Q (the rotor needs its torque)"
+    say("checking your torque_step (family E) on a speed ramp")
+    stepper, why = homework.torque_stepper(pkg, sheet)
+    if stepper is None:
+        return None, why
+    bank, why = homework.turbulence_bank(d["name"])
+    if bank is None:
+        say(why)
+    Om = np.linspace(0.0, 1.25, 126) * stepper[1]["Omega_rated_rad_s"]
+    gen, why = homework.generator_curve(pkg, stepper[1], Om)
+    if gen is None:
+        say(why)
+    src = sources.TorqueLoop(R, B, sheet, table, S, stepper, bank=bank, ct=ct, U0=U, yaw_deg=yaw_deg)
+    return (src, src.xy((Om, gen[0]) if gen is not None else None)), None
+
+
+FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (family C)",
+                 "E": "your torque law (family E)", "T": "your performance tables (family T)"}
 
 
 def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=True, ready=None):
@@ -125,12 +159,15 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
 
 
 def run(turbine="IEA15MW", package=None, rpm=None, speed=1.0, port=8765, open_browser=True,
-        ready=None, yaw_deg=225.0, U=8.0, log=None, steady=True):
-    """Build the turbine and serve the live view until Ctrl+C (module header).  steady=False keeps
-    step 01's constant rotor speed even when family C is unlocked."""
+        ready=None, yaw_deg=225.0, U=8.0, log=None, steady=True, step=None):
+    """Build the turbine and serve the live view until Ctrl+C (module header).  step: the highest
+    build-up step to show (None: everything your package unlocks); steady=False is step=1, step
+    01's constant rotor speed even when family C is unlocked."""
     d, sc, caps, notes = build(turbine, package)
     if not steady:
-        caps = dict(caps, on=[k for k in caps["on"] if k not in ("steady_point", "rotor_thrust")])
-    src, xy, more, label = make_source(d, sc, caps, package, rpm=rpm, U=U, yaw_deg=yaw_deg, log=log)
+        step = 1
+    if step is not None and step < 2:
+        caps = dict(caps, on=[k for k in caps["on"] if k not in ("steady_point", "rotor_thrust", "torque_control")])
+    src, xy, more, label = make_source(d, sc, caps, package, rpm=rpm, U=U, yaw_deg=yaw_deg, log=log, step=step)
     sc["notes"] = sc["notes"] + notes + more
     return serve(sc, caps, src, xy, label, speed=speed, port=port, open_browser=open_browser, ready=ready)

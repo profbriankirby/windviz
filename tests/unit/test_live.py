@@ -246,3 +246,78 @@ def test_engine_time_speed_envelope_and_long_steps():
         def step(self):
             return super().step()
     assert engine.Engine(OldStyle(60.0, 3, 10.0), speed=3600)._step_size(30.0) == 0.02
+
+
+# ---------------------------------------------------------------------------
+# 5. Step 03: the rotor flown by a family-E torque_step (decision 9f)
+# ---------------------------------------------------------------------------
+# A TOY torque_step (not the course's law): Q_gen = -k Omega^2 with no filter and no rate limit.
+TOY_E = '''
+def torque_step(state, Omega_meas_rad_s, pitch_deg, dt_s, params):
+    q = -params["k_Nms2"] * Omega_meas_rad_s ** 2
+    return {"Omega_f_rad_s": Omega_meas_rad_s, "Q_gen_Nm": max(q, -params["Q_max_Nm"]), "region": 2.0}, {}
+def generator_torque(Omega_f_rad_s, pitch_deg, params):
+    return {"Q_gen_Nm": [-params["k_Nms2"] * w ** 2 for w in Omega_f_rad_s], "region": [2.0] * len(Omega_f_rad_s)}
+'''
+# a toy sheet and table (not real data): C_Q falls from 0.08 at lambda 2 to 0 at lambda 12
+TOY_SHEET = {"drivetrain": {"J_kg_m2": 4.0e7}, "air": {"rho_kg_m3": 1.225},
+             "operation": {"generator_efficiency": 0.95, "feather_deg": 90.0, "cut_in_m_s": 3.0,
+                           "cut_out_m_s": 25.0, "pitch_min_deg": 0.0},
+             "pitch_control": {"rate_max_deg_s": 8.0},
+             "torque_law": {"k_Nms2": 2.0e6, "Q_max_Nm": 5.0e6, "Omega_rated_rad_s": 1.25}}
+TOY_TABLE = {"lambda": [2.0, 7.0, 12.0], "pitch_deg": [0.0, 10.0],
+             "Cp": [[0.16, 0.1], [0.42, 0.2], [0.0, 0.0]], "CQ": [[0.08, 0.05], [0.06, 0.03], [0.0, 0.0]],
+             "CT": [[0.5, 0.3], [0.8, 0.4], [0.9, 0.2]]}
+
+
+def _package_e(tmp_path, e_code):
+    pkg = _package(tmp_path, TOY_C)
+    (pkg / "torque_law.py").write_text(e_code)
+    (pkg / "data" / "tables" / "NREL5MW.json").write_text(json.dumps(TOY_TABLE))
+    (pkg / "data" / "turbines").mkdir(parents=True)
+    (pkg / "data" / "turbines" / "NREL5MW.json").write_text(json.dumps(TOY_SHEET))
+    return pkg
+
+
+def test_torque_loop_balances_torques_and_parks(tmp_path):
+    """In steady wind the rotor settles where Q_aero + Q_gen = 0 (J dOmega/dt = 0) and the power is
+    -Q_gen Omega eta; below cut-in the stand-in supervisor parks it; the step-02 path is kept
+    with step=2; a torque_step that raises falls back to step 02 with a note."""
+    pkg = _package_e(tmp_path, TOY_E)
+    d, sc, _, _ = live.build("NREL5MW")
+    caps = dict(_caps_with_steady())
+    caps["on"] = caps["on"] + ["torque_control"]
+    src, xy, notes, label = live.make_source(d, sc, caps, str(pkg), U=8.0)
+    assert isinstance(src, sources.TorqueLoop), notes
+    assert {s["key"] for s in xy} >= {"torque", "power", "rpm"}
+    json.dumps(xy)
+    src.set("turb", 0.0)                               # steady wind: a clean equilibrium
+    for _ in range(int(200.0 / src.dt_s)):
+        v = src.step()["values"]
+    R, Om = sc["R_m"], v["rpm"] * np.pi / 30.0
+    Qa = src.q_aero(8.0, Om, v["pitch"])
+    Qg = -TOY_SHEET["torque_law"]["k_Nms2"] * Om ** 2
+    assert abs(Qa + Qg) < 1e-3 * abs(Qg)               # torques balance at the settled speed
+    assert v["power_MW"] == pytest.approx(-Qg * Om * 0.95 / 1e6, rel=1e-6)
+    assert v["lambda"] == pytest.approx(Om * R / 8.0)
+    src.set("U_mean", 1.0)                             # below cut-in: parked
+    v = src.step()["values"]
+    assert v["rpm"] == 0.0 and v["power_MW"] == 0.0
+    src2, _, _, label2 = live.make_source(d, sc, caps, str(pkg), U=8.0, step=2)
+    assert isinstance(src2, sources.SteadyOperation) and "02" in label2
+    (tmp_path / "b").mkdir()
+    bad = _package_e(tmp_path / "b", "def torque_step(state, O, p, dt, params):\n    raise ValueError('not yet')\n")
+    src3, _, notes3, _ = live.make_source(d, sc, caps, str(bad), U=8.0)
+    assert isinstance(src3, sources.SteadyOperation) and any("not yet" in n for n in notes3)
+
+
+def test_turbulence_bank_is_normalized_and_loops():
+    """The visible capstone winds, normalized by the IEC sigma_1, loop without a jump."""
+    from windviz.live import homework
+    bank, why = homework.turbulence_bank("NREL5MW")
+    assert bank is not None, why
+    assert homework.sigma_iec(10.0) == pytest.approx(0.14 * (7.5 + 5.6))
+    for f in bank["f"]:
+        steps = np.abs(np.diff(f))
+        assert abs(f.mean()) < 0.3 and 0.2 < f.std() < 1.2       # rotor-averaged: below sigma_1
+        assert abs(f[-1] - f[0]) < 5 * steps.mean()               # the seam is like any other step

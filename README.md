@@ -54,6 +54,8 @@ capability appears when the families it needs pass.  A missing or failing functi
 With family C passing (`live.run('NREL5MW', package='.')`) the turbine flies your steady operating
 schedule at a wind speed you set, with power, rotor-speed and pitch curves beside it; with T too,
 the thrust from your performance tables.
+With family E too, the rotor is flown by your torque_step through turbulent wind (rotor inertia, power
+out, your torque-speed curve with the operating point moving on it).
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
 stretch their window with the speed.
