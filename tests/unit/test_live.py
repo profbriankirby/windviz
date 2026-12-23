@@ -221,3 +221,28 @@ def test_steady_falls_back_without_a_working_c(tmp_path):
     stud = dict(d, name="your_rotor")
     src, _, notes, _ = live.make_source(stud, sc, _caps_with_steady(), str(bad))
     assert isinstance(src, sources.ConstantSpeed) and any("published turbine" in n for n in notes)
+
+
+def test_engine_time_speed_envelope_and_long_steps():
+    """Decision 9e: speeds are clamped to 1..3600 (no slow motion); a quasi-steady source takes
+    longer steps at high speed without changing its result; each frame sent carries the min and
+    max of every signal since the previous one."""
+    src = sources.ConstantSpeed(60.0, 3, 10.0, dt_s=0.02)
+    eng = engine.Engine(src, speed=0.1)
+    assert eng.speed == 1.0
+    eng.control({"cmd": "speed", "value": 1e6})
+    assert eng.speed == 3600.0
+    assert eng._step_size(30.0) > src.dt_s and eng._step_size(30.0) <= src.max_dt_s
+    eng.take_frame()                                   # start a new envelope interval
+    eng._advance(50, 0.5)                              # 25 s of simulated time in long steps
+    f = eng.take_frame()
+    assert f["state"]["t_s"] == pytest.approx(0.02 + 25.0)
+    lo, hi = f["env"]["azimuth"]                       # the azimuth sweeps the full circle
+    assert lo < 30.0 and hi > 330.0
+    assert "rpm" not in f["env"]                       # constant signals carry no envelope
+    assert eng.take_frame()["env"] == {}               # a new interval starts empty
+
+    class OldStyle(sources.ConstantSpeed):             # step() without a length: never long steps
+        def step(self):
+            return super().step()
+    assert engine.Engine(OldStyle(60.0, 3, 10.0), speed=3600)._step_size(30.0) == 0.02

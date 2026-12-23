@@ -10,8 +10,11 @@ driven by your homework functions -- your controller, your loads, your yaw contr
                     course family whose functions compute it (None for plain kinematics)
   inputs            [{"key", "label", "unit", "min", "max", "step", "value"}]: settings the page
                     shows as sliders; set(key, value) changes one
+  max_dt_s          optional, for a source without dynamics: the longest step that leaves its
+                    result unchanged; the engine then may call step(h), dt_s <= h <= max_dt_s,
+                    to run fast (windviz.live.engine, "Time")
   reset()           back to the start
-  step()            advance one dt_s; returns the state dict:
+  step()            advance one dt_s (or h); returns the state dict:
                       t_s, psi_deg (azimuth of blade 1, see windviz.live.mesh), omega_deg_s (its
                       rate, used by the page to draw smoothly between frames), pitch_deg (list, one
                       per blade), yaw_deg (NACELLE POSITION: the compass direction the rotor
@@ -35,6 +38,7 @@ class ConstantSpeed:
     def __init__(self, R_m, B, rpm, dt_s=0.02, pitch_deg=0.0, rpm_max=None, yaw_deg=225.0):
         self.R, self.B, self.dt_s = float(R_m), int(B), float(dt_s)
         self.rpm0, self.pitch0, self.yaw0 = float(rpm), float(pitch_deg), float(yaw_deg) % 360.0
+        self.max_dt_s = 1.0                    # kinematics only: any step is exact
         top = rpm_max or max(2.0 * rpm, 1.0)
         self.inputs = [{"key": "rpm", "label": "rotor speed", "unit": "rpm", "min": 0.0,
                         "max": round(top, 2), "step": 0.05, "value": round(float(rpm), 2)},
@@ -65,10 +69,11 @@ class ConstantSpeed:
         self.t, self.psi = 0.0, 90.0           # blade 1 starts pointing up
         self.rpm, self.pitch, self.yaw = self.rpm0, self.pitch0, self.yaw0
 
-    def step(self):
+    def step(self, h=None):
+        h = self.dt_s if h is None else float(h)
         om = self.rpm * 6.0                     # rotor speed (deg/s): rpm x 360/60
-        self.t += self.dt_s
-        self.psi = (self.psi - om * self.dt_s) % 360.0
+        self.t += h
+        self.psi = (self.psi - om * h) % 360.0
         f1 = self.rpm / 60.0                    # 1P (Hz)
         return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -om,
                 "pitch_deg": [self.pitch] * self.B, "yaw_deg": self.yaw,
@@ -102,6 +107,9 @@ class SteadyOperation:
         self.area = np.pi * self.R ** 2                  # rotor swept area (m^2)
         self.feather = float(tb.get("feather_deg", 90.0))
         self.U0, self.yaw0, self.U_max = float(U0), float(yaw_deg) % 360.0, float(U_max)
+        # no dynamics: a 0.5 s step moves the wind by at most 3/60 x 0.5 = 0.025 m/s under the
+        # steepest ramp, far below the 0.2 m/s grid, so the result does not depend on the step
+        self.max_dt_s = 0.5
         self.inputs = [
             {"key": "U", "label": "wind speed at hub height", "unit": "m/s", "min": 0.0, "max": self.U_max,
              "step": 0.1, "value": round(self.U0, 1)},
@@ -160,12 +168,13 @@ class SteadyOperation:
         self.t, self.psi = 0.0, 90.0
         self.U, self.ramp, self.yaw = self.U0, 0.0, self.yaw0
 
-    def step(self):
-        self.t += self.dt_s
-        self.U = float(np.clip(self.U + self.ramp / 60.0 * self.dt_s, 0.0, self.U_max))
+    def step(self, h=None):
+        h = self.dt_s if h is None else float(h)
+        self.t += h
+        self.U = float(np.clip(self.U + self.ramp / 60.0 * h, 0.0, self.U_max))
         p = self.point(self.U)
         om = np.degrees(p["Omega_rad_s"])               # rotor speed (deg/s)
-        self.psi = (self.psi - om * self.dt_s) % 360.0
+        self.psi = (self.psi - om * h) % 360.0
         rpm = p["Omega_rad_s"] * 30.0 / np.pi
         v = {"U": self.U, "rpm": rpm, "lambda": p["lambda"], "pitch": p["pitch_deg"], "Cp": p["Cp"],
              "power_MW": p["P_elec_W"] / 1e6, "region": p["region"], "tip_speed": p["Omega_rad_s"] * self.R,

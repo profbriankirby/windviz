@@ -263,18 +263,22 @@ window.addEventListener('keydown', (e) => {
 // 3. Frames from the engine
 // ---------------------------------------------------------------------------
 let last = null, lastWall = 0;
-const hist = {};                       // channel key -> [[t, value], ...]
+const hist = {};                       // channel key -> [[t, value, min, max], ...]
 function onFrame(f) {
   last = f; lastWall = performance.now();
-  const st = f.state;
+  const st = f.state, env = f.env || {};
   for (const [k, v] of Object.entries(st.values)) {
-    (hist[k] = hist[k] || []).push([st.t_s, v]);
+    const e = env[k];                  // min and max since the last frame (fast cycles at high speed)
+    (hist[k] = hist[k] || []).push(e ? [st.t_s, v, e[0], e[1]] : [st.t_s, v]);
     if (hist[k].length > 40000) hist[k].splice(0, 10000);
   }
   $('play').textContent = f.paused ? 'Play' : 'Pause';
-  $('status').textContent = 'simulated time ' + st.t_s.toFixed(1) + ' s  |  ' +
+  if ($('speed') !== document.activeElement && parseFloat($('speed').value) !== f.speed) $('speed').value = String(f.speed);
+  const slow = f.achieved && !f.paused && f.achieved < 0.9 * f.speed;
+  $('status').textContent = 'simulated time ' + fmtTime(st.t_s) + '  |  ' +
     (f.paused ? 'paused' : 'running') + ' at ' + f.speed + ' x real time' +
-    (f.lag_s > 0 ? '  |  behind the clock by ' + f.lag_s.toFixed(1) + ' s' : '');
+    (slow ? ' (achieved ' + f.achieved.toFixed(f.achieved < 10 ? 1 : 0) + ' x: the model cannot keep up)' : '') +
+    (f.speed > 1 ? '  |  rotor drawn at its real speed' : '');
   const err = $('error');
   const msgs = (f.error ? ['The source stopped: ' + f.error] : []).concat(f.warnings || []);
   err.hidden = msgs.length === 0;
@@ -297,14 +301,26 @@ let controlsIdle = true;                 // the camera follows the nacelle until
 controls.addEventListener('start', () => { controlsIdle = false; });
 document.querySelectorAll('#views button[data-view]').forEach((b) => b.addEventListener('click', () => { controlsIdle = true; }));
 
+let psiDraw = 90, lastAnim = performance.now();   // drawn azimuth of blade 1 (deg)
 function animate() {
   requestAnimationFrame(animate);
   if (last && S) {
     const st = last.state;
-    // keep turning between frames at the frame's rate (at most 0.25 s ahead)
-    const dt = last.paused || last.error ? 0 : Math.min((performance.now() - lastWall) / 1000, 0.25) * last.speed;
-    const psi = st.psi_deg + st.omega_deg_s * dt;
-    T.spin.rotation.x = (90 - psi) * DEG;
+    // The rotor is always drawn turning at its REAL rate (decision 9e): at real time the drawn
+    // azimuth is the simulated one (extrapolated between frames, at most 0.25 s ahead); faster than
+    // real time the simulation's azimuth races ahead, so the drawing keeps its own azimuth,
+    // advanced by the current Omega x wall-clock time.
+    const nowWall = performance.now();
+    const wallDt = Math.min((nowWall - lastAnim) / 1000, 0.25);
+    lastAnim = nowWall;
+    const running = !(last.paused || last.error);
+    if (last.speed <= 1) {
+      const dt = running ? Math.min((nowWall - lastWall) / 1000, 0.25) : 0;
+      psiDraw = st.psi_deg + st.omega_deg_s * dt;
+    } else if (running) {
+      psiDraw = (psiDraw + st.omega_deg_s * wallDt) % 360;
+    }
+    T.spin.rotation.x = (90 - psiDraw) * DEG;
     T.yaw.rotation.z = heading(yawNow);
     st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -p * DEG; });
     const v = st.values;
@@ -362,11 +378,14 @@ function buildSidebar() {
       '</label></td><td class="val" data-val="' + k + '">-</td><td class="unit">' + c.unit + '</td></tr>');
   }
   $('channels').innerHTML = rows.join('');
-  document.querySelectorAll('[data-chan]').forEach((cb) => cb.onchange = rebuildCharts);
-  for (const k of setup.plot_first || Object.keys(setup.channels).slice(0, 1)) {
-    const cb = document.querySelector('[data-chan="' + k + '"]');
-    if (cb) cb.checked = true;
+  document.querySelectorAll('[data-chan]').forEach((cb) => cb.onchange = () => chooseChart(cb));
+  // the first eight available signals: the source's own choice, then the usual order, then the rest
+  const order = (setup.plot_first || []).concat(PREFERRED, Object.keys(setup.channels));
+  for (const k of order) {
+    if (chosen.length >= MAX_CHARTS) break;
+    if (setup.channels[k] && !chosen.some((c) => c.k === k)) chosen.push({ k: k, user: false });
   }
+  syncChecks();
   rebuildCharts();
   buildXY();
   const caps = setup.capabilities;
@@ -380,53 +399,104 @@ function buildSidebar() {
 // ---------------------------------------------------------------------------
 // 5. Time-history strips (below the turbine): one shared time axis, magnitudes from zero
 // ---------------------------------------------------------------------------
+// Up to MAX_CHARTS charts in a grid of 2 columns (4 rows x 2), row by row; all share one time
+// axis, labeled on the bottom row only.  The window is (window at real time) x speed, so traces
+// cross the screen at the same pace at any speed (decision 9e).  At high speed each point carries
+// the min and max since the previous frame, drawn as a light band under the line.
 let charts = [];
-const STRIP_H = 104;
+const MAX_CHARTS = 8;
+const PREFERRED = ['U', 'power_MW', 'rpm', 'pitch', 'Cp', 'thrust_kN', 'lambda', 'region'];
+let chosen = [];                         // [{k, user}] in chart order; user: checked by hand
+function syncChecks() {
+  document.querySelectorAll('[data-chan]').forEach((cb) => { cb.checked = chosen.some((c) => c.k === cb.dataset.chan); });
+}
+function chooseChart(cb) {
+  const k = cb.dataset.chan;
+  if (cb.checked) {
+    if (chosen.length >= MAX_CHARTS) {   // full: drop the oldest chart not chosen by hand
+      let i = chosen.findIndex((c) => !c.user);
+      if (i < 0) i = 0;
+      chosen.splice(i, 1);
+    }
+    chosen.push({ k: k, user: true });
+  } else {
+    chosen = chosen.filter((c) => c.k !== k);
+  }
+  syncChecks();
+  rebuildCharts();
+}
 function rebuildCharts() {
   $('charts').innerHTML = '';
   charts = [];
-  document.querySelectorAll('[data-chan]:checked').forEach((cb) => {
-    const c = document.createElement('canvas');
-    $('charts').appendChild(c);
-    charts.push([cb.dataset.chan, c]);
-  });
+  for (const c of chosen) {
+    const cv = document.createElement('canvas');
+    $('charts').appendChild(cv);
+    charts.push([c.k, cv]);
+  }
   sizeCharts();
 }
 function sizeCharts() {
-  const w = Math.max(200, $('charts').clientWidth);
+  const cols = 2, rows = Math.max(1, Math.ceil(charts.length / cols));
+  const W = $('charts').clientWidth - 8 - 6;
+  const w = Math.max(160, Math.floor(W / cols));
+  const avail = $('band').clientHeight - $('bandhead').offsetHeight - 4;
+  const h = Math.max(70, Math.floor(avail / Math.max(rows, 4)));
   for (const [, c] of charts) {
-    c.width = w * devicePixelRatio; c.height = STRIP_H * devicePixelRatio;
-    c.style.width = w + 'px'; c.style.height = STRIP_H + 'px';
+    c.width = w * devicePixelRatio; c.height = h * devicePixelRatio;
+    c.style.width = w + 'px'; c.style.height = h + 'px';
   }
 }
+function fmtTime(t) {                      // 42 s, 12.5 min, 3.2 h
+  if (t < 120) return t.toFixed(t < 10 ? 1 : 0) + ' s';
+  if (t < 7200) return (t / 60).toFixed(t < 600 ? 1 : 0) + ' min';
+  return (t / 3600).toFixed(1) + ' h';
+}
 function drawCharts() {
-  const win = parseFloat($('window').value);
+  const speed = last ? last.speed : 1;
+  const win = parseFloat($('window').value) * speed;
+  $('winlabel').textContent = speed > 1 ? 'x ' + speed + ' (speed) = ' + fmtTime(win) + ' shown' : '';
   let tEnd = 0;
   for (const [k] of charts) { const h = hist[k] || []; if (h.length) tEnd = Math.max(tEnd, h[h.length - 1][0]); }
   const t0 = Math.max(0, tEnd - win);
-  charts.forEach(([k, c]) => {
+  const n = charts.length, firstBottom = n - (n % 2 === 0 ? 2 : 1);
+  charts.forEach(([k, c], idx) => {
     const g = c.getContext('2d'), s = devicePixelRatio;
     const ch = setup.channels[k], h = hist[k] || [];
+    const bottom = idx >= firstBottom;
     g.setTransform(s, 0, 0, s, 0, 0);
-    const w = c.width / s, hh = c.height / s, L = 58, B = 20, top = 18;
+    const w = c.width / s, hh = c.height / s, L = 50, B = bottom ? 18 : 6, top = 18;
     g.clearRect(0, 0, w, hh);
     const pts = h.filter((p) => p[0] >= t0 && p[1] !== null);
     let lo = 0, hi = 0;
-    for (const p of pts) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }
+    for (const p of pts) {
+      lo = Math.min(lo, p[1], p.length > 2 ? p[2] : p[1]);
+      hi = Math.max(hi, p[1], p.length > 2 ? p[3] : p[1]);
+    }
     if (hi - lo < 1e-12) hi = lo + 1;
     hi += 0.05 * (hi - lo);
-    const X = (t) => L + (w - L - 12) * (t - t0) / Math.max(win, 1e-9);
+    const X = (t) => L + (w - L - 8) * (t - t0) / Math.max(win, 1e-9);
     const Y = (v) => top + (hh - top - B) * (1 - (v - lo) / (hi - lo));
     g.strokeStyle = '#e3e7eb'; g.lineWidth = 1; g.beginPath();      // light time grid every 1/5 window
-    for (let i = 1; i < 5; i++) { const x = L + (w - L - 12) * i / 5; g.moveTo(x, top); g.lineTo(x, hh - B); }
+    for (let i = 1; i < 5; i++) { const x = L + (w - L - 8) * i / 5; g.moveTo(x, top); g.lineTo(x, hh - B); }
     g.stroke();
-    g.strokeStyle = '#99a4ae'; g.beginPath(); g.moveTo(L, top); g.lineTo(L, hh - B); g.lineTo(w - 12, hh - B); g.stroke();
+    g.strokeStyle = '#99a4ae'; g.beginPath(); g.moveTo(L, top); g.lineTo(L, hh - B); g.lineTo(w - 8, hh - B); g.stroke();
     g.fillStyle = '#34495e'; g.font = '11px Georgia'; g.textAlign = 'right';
     g.fillText(fmt(hi), L - 4, top + 4); g.fillText(fmt(lo), L - 4, hh - B);
     g.textAlign = 'left';
-    g.fillText(t0.toFixed(0) + ' s', L, hh - 5);
-    g.textAlign = 'right'; g.fillText('time ' + tEnd.toFixed(0) + ' s', w - 12, hh - 5); g.textAlign = 'left';
-    drawLabel(g, L + 6, 13, ch.label, ch.sym, ch.unit);
+    if (bottom) {                                       // time labels on the bottom row only
+      g.fillText(fmtTime(t0), L, hh - 4);
+      g.textAlign = 'right'; g.fillText('time ' + fmtTime(tEnd), w - 8, hh - 4); g.textAlign = 'left';
+    }
+    drawLabel(g, L + 4, 13, ch.label, ch.sym, ch.unit);
+    // min-max envelope (fast cycles); a point without one (the signal did not change during
+    // that frame) closes the band to the line there, so the band never bridges a quiet stretch
+    const band = pts.map((p) => (p.length > 2 ? p : [p[0], p[1], p[1], p[1]]));
+    if (pts.some((p) => p.length > 2) && band.length > 1) {
+      g.fillStyle = 'rgba(31,95,153,0.18)'; g.beginPath();
+      band.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[3])) : g.moveTo(X(p[0]), Y(p[3]))));
+      for (let i = band.length - 1; i >= 0; i--) g.lineTo(X(band[i][0]), Y(band[i][2]));
+      g.closePath(); g.fill();
+    }
     g.strokeStyle = '#1f5f99'; g.lineWidth = 2; g.beginPath();
     pts.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
     g.stroke();

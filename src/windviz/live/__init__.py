@@ -114,7 +114,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     build-up script calls build, make_source, prints its narrative, then serve)."""
     from windviz.live import server
     eng = engine.Engine(src, speed=speed)
-    first = [k for k in ("power_MW", "rpm", "pitch", "thrust_kN") if k in src.channels] or ["rpm"]
+    # the time charts' first signals (the page fills up to 8 from the rest)
+    first = [k for k in ("U", "power_MW", "rpm", "pitch", "Cp", "thrust_kN", "lambda", "region")
+             if k in src.channels]
 
     def setup():
         return {"channels": src.channels, "inputs": src.inputs, "capabilities": caps, "xy": list(xy),

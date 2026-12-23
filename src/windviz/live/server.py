@@ -80,7 +80,7 @@ def make_handler(scene, setup, engine):
             self.end_headers()
             try:
                 while True:
-                    f = engine.frame()
+                    f = engine.take_frame()      # latest state + min/max since the last frame
                     if f is not None:
                         self.wfile.write(b"data: " + json.dumps(f).encode("utf-8") + b"\n\n")
                         self.wfile.flush()

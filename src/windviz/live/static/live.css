@@ -27,6 +27,7 @@ body.full #hsplit, body.full #band, body.full #vsplit, body.full #side { display
 
 #bandhead { position: sticky; top: 0; background: #fbfbfa; display: flex; gap: 14px; align-items: center;
             padding: 4px 10px; border-bottom: 1px solid #e1e5e9; font-size: 13px; z-index: 1; }
+#charts { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; padding: 0 4px; }
 #charts canvas { display: block; }
 
 h1 { font-size: 17px; margin: 2px 0 6px; }
