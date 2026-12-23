@@ -20,7 +20,7 @@ windviz = "windviz.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-windviz = ["data/*.json", "data/cases/*.json.gz", "data/designs/*.json", "data/turbines/*.json"]
+windviz = ["data/*.json", "data/cases/*.json.gz", "data/designs/*.json", "data/turbines/*.json", "live/static/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

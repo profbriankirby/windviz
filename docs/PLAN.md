@@ -13,6 +13,9 @@
 | 5b | Done (2026-12-23).  windviz.flow.flowmap draws flow maps from plain fields (plan view east/north with turbines colored by power and rotors turned by yaw; aligned view along the wind in rotor diameters).  windviz's farm view computes its fields from the student's functions and draws through it; turbine_farm computes its fields from the reference wake models (tfarm.farm.flow_field, tfarm.steering.flow_field) and draws through it in scripts/07_flow_maps.py | One copy of the drawing; the reference wake models stay in turbine_farm |
 | 7 | --reference draws the expected outputs of the visible cases (public on the practice pages); no reference FUNCTIONS are shipped, so the dashboard and the farm's flow fields have no reference mode | Public repository: no homework answers |
 | 8 | The student's module is compiled from its source on every load (not from a cached .pyc) | An edit within the same second and of the same size would otherwise be missed |
+| 9 | Live view (windviz.live): a whole turbine to scale with its real blade, turning in real time in the browser, with signals chosen from a menu.  A local Python engine (standard-library web server on 127.0.0.1, Server-Sent Events for frames, POST for controls) runs the physics; the page draws with three.js (MIT, vendored in live/static).  Works offline and in Codespaces (port forwarding) | User, 2026-12-23: the fastest end result (native Python physics, graphics-card drawing); a matplotlib window is too slow for a 3-D turbine and has no window in a Codespace |
+| 9a | Modular and crash-proof: each capability names the families it needs (live/capabilities.py) and appears only when they pass; a missing or broken windpower folder falls back to the published turbines; a source that raises pauses the run with its message, a NaN signal is sent as null -- the view never stops for a half-finished function | User, 2026-12-23 |
+| 9b | Build-up scripts live outside this repository in SCRIPTS/windviz_buildup (01_spinning_turbine.py, ...): each adds one layer and uses only the windviz API.  Step 01 (done 2026-12-23): published geometry exported from the windIO descriptions (tools/export_turbines.py -> data/turbines), constant-speed source, the page | User, 2026-12-23 |
 | 6 | Cases with a whole-turbine simulation (family H's closed loop) are run through the course's simulation module, vendored from the courseware (tools/vendor_course.py -> windviz.course); a family passes when every closed-loop case earns full marks | The dashboard needs the student's controller in the loop |
 
 ## Layout
@@ -30,9 +33,16 @@
                         tower, whole turbine; they draw plain scene / motion dicts
       flow/             flow maps of farms drawn from plain fields (shared with turbine_farm)
       course/           the course's plant and closed-loop simulation (vendored, for family H)
+      live/             the live view: turbine geometry, meshes, sources, engine, capabilities,
+                        local server, and the page (static/: html, js, three.js)
       data/             families.json, cases/, turbines/
     tools/freeze_cases.py   copies the courseware's visible cases into data/cases (instructor)
+    tools/export_turbines.py  published turbine geometry (windIO) into data/turbines (instructor)
 
 ## Queue
-- Later releases: day replay of a SCADA day, the live-readout turbine movie (power, stresses,
-  fatigue, cost, controller and supervisor), the remaining tdyn movies, PyVista 3-D.
+- Live view build-up (decision 9b): 02 steady operating point (T, C); 03 your torque law in
+  turbulence, real-time loop (E); 04 start-up and shut-down, pitch on the blades (F, G, H); 05 the
+  signal menu for everything so far; 06 loads, root strain, tower motion (I, J, N, R; turbine_dynamics
+  for instructor runs); 07 IPC and yaw (S, U); 08 running fatigue and cost (Q, AA); 09 a day hour by
+  hour from SCADA (V).  Also: record the canvas as a movie; `windviz live` on the command line.
+- Later releases: the remaining tdyn movies, PyVista 3-D.

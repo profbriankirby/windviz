@@ -1,0 +1,58 @@
+"""
+windviz.live.capabilities -- what the live view can show with the functions you have written.
+
+Each CAPABILITY names the course families whose functions it uses.  The live view includes only the
+capabilities whose families pass on their visible cases (windviz.unlock, the same test the design
+tool pages run), and lists the next few it could unlock.  A capability with no families is always
+on.  With no windpower folder at all, only those are on -- the view still runs.
+
+Build-up steps add capabilities here as they are built; planned ones are listed with built=False
+so the page can say what comes next.
+Packages: standard library.
+"""
+
+CAPABILITIES = [
+    # key, label, families, built
+    ("published_turbine", "a published turbine to scale (NREL 5-MW, IEA 15-MW)", [], True),
+    ("constant_speed", "the rotor turning at a speed you set", [], True),
+    ("your_rotor", "your own blade (blade.json) on the rotor", ["B"], True),
+    ("steady_point", "the steady operating point at a wind speed: Omega, lambda, Cp, Ct, power", ["T", "C"], False),
+    ("torque_control", "your torque law flying the rotor in turbulence, power out", ["E"], False),
+    ("start_stop", "start-up and shut-down with your pitch controller and supervisor", ["F", "G", "H"], False),
+    ("loads", "thrust, blade-root moment and strain, tower-top motion", ["I", "J", "N", "R"], False),
+    ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),
+    ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),
+    ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),
+]
+
+
+def detect(package_dir=None, fresh=False):
+    """{"passed": [letters], "versions": {letter: version}, "why": {letter: why it fails}, "on": [keys], "next": [[key, label, missing letters]], "message"}.
+    Never raises: with no package, or a package that cannot be checked, only the capabilities that
+    need no family are on, and "message" says why."""
+    passed, msg, versions, why = set(), "", {}, {}
+    # only the families of BUILT capabilities are checked (checking runs your code on every
+    # visible case, and family H flies whole-turbine simulations: worth it only when it matters)
+    needed = sorted({f for _, _, fams, built in CAPABILITIES if built for f in fams})
+    if package_dir is not None:
+        try:
+            from windviz import cases, unlock
+            known = [k for k in needed if k in cases.families()]
+            st = unlock.status(package_dir, letters=known, fresh=fresh)
+            passed = {k for k, r in st.items() if r.get("passed")}
+            versions = {k: r["passed"] for k, r in st.items() if r.get("passed")}
+            why = {k: r.get("message", "") for k, r in st.items() if not r.get("passed")}
+        except Exception as e:                      # a broken package must not stop the view
+            msg = "could not check your windpower folder (%s: %s); showing what needs no homework" % (
+                type(e).__name__, e)
+    else:
+        msg = "no windpower folder given: showing what needs no homework"
+    on = [k for k, _, fams, built in CAPABILITIES if built and set(fams) <= passed]
+    nxt = [[k, lab, sorted(set(fams) - passed)] for k, lab, fams, built in CAPABILITIES
+           if k not in on][:4]
+    return {"passed": sorted(passed), "versions": versions, "on": on, "next": nxt, "message": msg, "why": why,
+            "all": [[k, lab] for k, lab, _, _ in CAPABILITIES]}
+
+
+def label(key):
+    return next(lab for k, lab, _, _ in CAPABILITIES if k == key)

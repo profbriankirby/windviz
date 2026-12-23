@@ -42,6 +42,16 @@ Pictures and movies are written to `windviz_out/` (change it with `--out <folder
 
 `windviz list` shows every view's levels and what unlocks the next one.
 
+## The live view
+
+A whole turbine to scale, turning in real time in your browser, with signals beside it:
+
+    python -c "from windviz import live; live.run('IEA15MW')"
+
+It runs a small web server on your own computer (http://127.0.0.1:8765/; Ctrl+C stops it) and
+grows with your homework: give it your folder (`live.run('your_rotor', package='.')`) and each
+capability appears when the families it needs pass.  A missing or failing function never stops it.
+
 ## What unlocks what
 
 | View | Levels |
