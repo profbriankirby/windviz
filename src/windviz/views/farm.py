@@ -19,12 +19,14 @@ downwind e = -(sin theta, cos theta); n = (e_y, -e_x) to the right looking downw
 x = (p - p_j) . e downstream of turbine j and s = (p - p_j) . n to its right.
 Near wake: where the Gaussian model is undefined (just behind a rotor) the drawing uses the momentum-
 theory deficit 1 - sqrt(1 - C_T) across the rotor's width.
+Drawing: windviz.flow.flowmap (shared with turbine_farm); this module computes the fields.
 Outputs: farm.png.  Units: m, m/s, kW.  Packages: numpy, matplotlib.
 """
 
 import numpy as np
 
 from windviz import cases, grading, student
+from windviz.flow import flowmap as fmap
 
 NX, NY = 260, 160            # grid points of a flow map
 
@@ -65,12 +67,6 @@ def _deficit(ctx, model, x, r, D, CT, param):
     return out
 
 
-def _frame(theta):
-    t = np.radians(theta)
-    e = np.array([-np.sin(t), -np.cos(t)])
-    return e, np.array([e[1], -e[0]])
-
-
 def render(ctx):
     import matplotlib
     matplotlib.use("Agg")
@@ -80,17 +76,13 @@ def render(ctx):
     if lv == 0:
         cg, cj = _case(ctx, "X", "gaussian"), _case(ctx, "X", "jensen")
         D, CT = cg["inputs"]["D_m"], cg["inputs"]["CT"]
-        xs, ys = np.linspace(0.05, 15, NX) * D, np.linspace(-2.5, 2.5, NY) * D
-        X, Y = np.meshgrid(xs, ys)
+        X, Y = np.meshgrid(np.linspace(-1.0, 15, NX) * D, np.linspace(-2.5, 2.5, NY) * D)
         fig, axs = plt.subplots(2, 1, figsize=(12, 7.5))
         for ax, (model, c, par) in zip(axs, (("gaussian", cg, cg["inputs"]["TI"]), ("jensen", cj, cj["inputs"]["k_w"]))):
             d = _deficit(ctx, model, X.ravel(), np.abs(Y.ravel()), D, CT, par).reshape(X.shape)
-            cs = ax.contourf(X / D, Y / D, 1 - d, levels=np.linspace(0.3, 1.0, 15), cmap="Blues_r", extend="min")
-            ax.plot([0, 0], [-0.5, 0.5], "k-", lw=3)
-            ax.set(ylabel="across the wind $y/D$", aspect="equal",
-                   title="Your %s: one turbine, $C_T$ = %.2f (%s = %g)" % (model, CT, "TI" if model == "gaussian" else "$k_w$", par))
-            fig.colorbar(cs, ax=ax, label="wind speed $U/U_\\infty$")
-        axs[-1].set_xlabel("downwind distance $x/D$")
+            fmap.draw_aligned(ax, X, Y, 1 - d, 0.0, 0.0, D, 1.0, normalized=True, fig=fig,
+                              title="Your %s: one turbine, $C_T$ = %.2f (%s = %g)"
+                              % (model, CT, "TI" if model == "gaussian" else "$k_w$", par))
         fig.tight_layout()
     elif lv == 1:
         c = _case(ctx, "Y", "farm_flow")
@@ -98,9 +90,8 @@ def render(ctx):
         out = c["outputs"] if ctx["reference"] else _call(_mod(ctx, "Y"), "farm_flow", i, c["output_names"])
         x, y, D, U = np.asarray(i["x_m"]), np.asarray(i["y_m"]), i["D_m"], i["U_m_s"]
         Uj, Pj = np.asarray(out["U_m_s"], float), np.asarray(out["P_kW"], float)
-        e, n = _frame(i["theta_deg"])
-        pad = 4 * D
-        gx, gy = np.meshgrid(np.linspace(x.min() - pad, x.max() + pad, NX), np.linspace(y.min() - pad, y.max() + pad, NY))
+        e, n = fmap.frame(i["theta_deg"])
+        gx, gy = fmap.plan_grid(x, y, D, 4.0, NX, NY)
         dsum, dsq = np.zeros(gx.size), np.zeros(gx.size)
         for j in range(x.size):
             px, py = gx.ravel() - x[j], gy.ravel() - y[j]
@@ -111,16 +102,11 @@ def render(ctx):
             dsq += d * d
         dtot = np.sqrt(dsq) if i["superposition"] == "rss" else dsum
         fig, ax = plt.subplots(figsize=(11, 8))
-        cs = ax.contourf(gx, gy, (U * np.clip(1 - dtot, 0, None)).reshape(gx.shape), levels=16, cmap="Blues_r")
-        fig.colorbar(cs, ax=ax, label="wind speed at hub height $U$ [m/s]")
-        sc = ax.scatter(x, y, c=Pj, s=80, cmap="autumn", edgecolors="k", zorder=3, vmin=0)
-        fig.colorbar(sc, ax=ax, label="your farm_flow power $P$ [kW]")
-        ax.annotate("", xy=(x.mean() + 2 * D * e[0], y.max() + 3 * D + 2 * D * e[1]),
-                    xytext=(x.mean(), y.max() + 3 * D), arrowprops=dict(arrowstyle="->", lw=2))
-        ax.set(xlabel="east $x$ [m]", ylabel="north $y$ [m]", aspect="equal",
-               title="%s: wind %g m/s from %g deg, wake loss %.1f %% (%s, %s)"
-               % (c["name"].split(": ", 1)[1].split(",")[0], U, i["theta_deg"], 100 * out["wake_loss"], i["model"],
-                  i["superposition"]))
+        fmap.draw_plan(ax, gx, gy, (U * np.clip(1 - dtot, 0, None)).reshape(gx.shape), x, y, D, i["theta_deg"], U,
+                       values=Pj, value_label="your farm_flow power $P$ [kW]", fig=fig,
+                       title="%s: wind %g m/s from %g deg, wake loss %.1f %% (%s, %s)"
+                       % (c["name"].split(": ", 1)[1].split(",")[0], U, i["theta_deg"], 100 * out["wake_loss"],
+                          i["model"], i["superposition"]))
         fig.tight_layout()
     else:
         sr = _case(ctx, "Z", "serial_refine", 0)
@@ -129,7 +115,9 @@ def render(ctx):
         offs = sr["outputs"]["offsets_deg"] if ctx["reference"] else _call(mz, "serial_refine", sr["inputs"], sr["output_names"])["offsets_deg"]
         i = dict(sf["inputs"])
         x, y, D, U = np.asarray(i["x_m"]), np.asarray(i["y_m"]), i["D_m"], i["U_m_s"]
-        e, n = _frame(i["theta_deg"])
+        e, n = fmap.frame(i["theta_deg"])
+        gx, gy, A, S = fmap.aligned_grid(x, y, D, i["theta_deg"], 2.0, 8.0, 3.0, NX, NY)
+        a_t, s_t = fmap.aligned_coords(x, y, i["theta_deg"], [x.mean(), y.mean()])
         bp = _case(ctx, "Z", "bp2016_wake", 0)["inputs"]
         fig, axs = plt.subplots(2, 1, figsize=(12, 8.5))
         for ax, g, tag in zip(axs, ([0.0] * x.size, list(offs)), ("no yaw offsets", "your serial_refine's offsets")):
@@ -137,12 +125,6 @@ def render(ctx):
             out = sf["outputs"] if (ctx["reference"] and g is not offs) else (
                 _call(mz, "steered_flow", inp, sf["output_names"]) if not ctx["reference"] else sf["outputs"])
             Uj = np.asarray(out["U_m_s"], float)
-            along_all = x * e[0] + y * e[1]
-            lo, hi = along_all.min() - 2 * D, along_all.max() + 8 * D
-            cmid = np.array([x.mean(), y.mean()])
-            A, S = np.meshgrid(np.linspace(lo, hi, NX), np.linspace(-3 * D, 3 * D, NY))
-            gx = cmid[0] + (A - cmid @ e) * e[0] + S * n[0]
-            gy = cmid[1] + (A - cmid @ e) * e[1] + S * n[1]
             dsq = np.zeros(A.size)
             for j in range(x.size):
                 px, py = gx.ravel() - x[j], gy.ravel() - y[j]
@@ -159,18 +141,9 @@ def render(ctx):
                     d[good] = np.asarray(o["deficit"], float) * Uj[j] / U
                 dsq += d * d
             Ufield = U * np.clip(1 - np.sqrt(dsq), 0, None)
-            cs = ax.contourf(A / D, S / D, Ufield.reshape(A.shape), levels=np.linspace(0.3 * U, U, 15), cmap="Blues_r",
-                             extend="min")
-            for j in range(x.size):
-                aj, sj = (np.array([x[j], y[j]]) - cmid) @ e + cmid @ e, (np.array([x[j], y[j]]) - cmid) @ n
-                gr = np.radians(g[j])
-                ax.plot([aj / D - 0.5 * np.sin(gr), aj / D + 0.5 * np.sin(gr)], [sj / D - 0.5 * np.cos(gr), sj / D + 0.5 * np.cos(gr)],
-                        "k-", lw=3)
-                ax.text(aj / D, sj / D + 0.8, "%.0f kW\n%+.0f deg" % (out["P_kW"][j], g[j]), ha="center", fontsize=8)
-            ax.set(ylabel="to the right $s/D$", aspect="equal",
-                   title="%s: farm power %.0f kW" % (tag, out["P_farm_kW"]))
-            fig.colorbar(cs, ax=ax, label="wind speed $U$ [m/s]")
-        axs[-1].set_xlabel("downwind $x/D$")
+            fmap.draw_aligned(ax, A, S, Ufield.reshape(A.shape), a_t, s_t, D, U, yaw_deg=g, fig=fig,
+                              labels=["%.0f kW\n%+.0f deg" % (out["P_kW"][j], g[j]) for j in range(x.size)],
+                              title="%s: farm power %.0f kW" % (tag, out["P_farm_kW"]))
         fig.suptitle("Wake steering of %s (your bp2016_wake and steered_flow)" % sf["name"].split(": ", 1)[1].split(" at ")[0])
         fig.tight_layout()
     p = movie.still(fig, ctx["out"] / "farm.png")
