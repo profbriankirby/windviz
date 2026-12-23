@@ -9,7 +9,7 @@
 | 3 | First release: unlocking framework, command line, five views -- rotor (A, B), performance (T, C), controller dashboard (E-H), modes and Campbell (M-P), farm flow (X-Z) | User, 2026-12-23 |
 | 4 | Unlocking runs the student's functions on the shipped visible cases of each family (gzipped copies of the practice pages' cases); a view unlocks when the families it needs pass | User, 2026-12-23: the picture is only as right as the functions behind it |
 | 5 | One copy: tdyn.viz and turbine_farm's flow maps become thin imports of windviz; their movies are rerun to show them unchanged | User, 2026-12-23 |
-| 5a | Done for the drawing-only modules (beam_movie, section_drawing -> windviz.structure; tdyn.viz re-exports them; tdyn's tests and 01_cantilever_check rerun).  NOT yet for blade_movie, tower_movie, turbine_movie, blade_shapes: they call tdyn physics (planform, blade stations, foundation springs, mode motion), and some of that physics is graded homework (e.g. O's footing_springs); moving it into this PUBLIC repository would publish answers.  They move after a refactor that separates the drawing (here) from the physics (kept in tdyn, passed in as data) | 2026-12-23 |
+| 5a | Done (2026-12-23).  All of tdyn.viz's drawing is here, in windviz.structure: beam_movie, section_drawing, blade_movie, blade_shapes, tower_movie, turbine_movie.  The physics stays in turbine_dynamics and reaches windviz as plain dicts: the blade scene (tdyn.viz.blade_movie.blade_scene: planform, twist, mode shapes at the stations), the tower scene (tower_scene: calls the foundation springs, graded in family O), the turbine scene and motion (turbine_scene, turbine_motion: mode history, Coleman kinematics, tip ring).  tdyn.viz keeps the old entry points as thin wrappers, so its drivers and tests are unchanged; stills before and after the split were pixel-identical (MD5 of the rendered canvas), tdyn's 28 movie tests pass.  Only rotvec_matrix (the Rodrigues formula, pure geometry) exists in both repositories | Public repository: no homework answers; one copy of each drawing |
 | 5b | turbine_farm's flow maps: its scripts draw their own figures with matplotlib; nothing to move until windviz.views.farm takes plain fields (queued) | 2026-12-23 |
 | 7 | --reference draws the expected outputs of the visible cases (public on the practice pages); no reference FUNCTIONS are shipped, so the dashboard and the farm's flow fields have no reference mode | Public repository: no homework answers |
 | 8 | The student's module is compiled from its source on every load (not from a cached .pyc) | An edit within the same second and of the same size would otherwise be missed |
@@ -26,6 +26,9 @@
       registry.py       the views and what each needs
       movie.py          writing movies (imageio-ffmpeg) and stills
       views/            one module per view
+      structure/        drawings and movies moved from tdyn.viz: beam, blade (and its mode shapes),
+                        tower, whole turbine; they draw plain scene / motion dicts
+      course/           the course's plant and closed-loop simulation (vendored, for family H)
       data/             families.json, cases/, turbines/
     tools/freeze_cases.py   copies the courseware's visible cases into data/cases (instructor)
 
