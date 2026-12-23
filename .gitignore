@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+outputs/
+tests/reports/
+*conflicted copy*
+*.egg-info/
+.windviz_cache.json

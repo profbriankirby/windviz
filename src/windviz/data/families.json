@@ -1,0 +1,487 @@
+{
+ "A": {
+  "folder": "blade_design_A",
+  "title": "Optimal Blade Twist and Chord",
+  "file": "blade_design.py",
+  "functions": [
+   "glauert_optimum",
+   "design_geometry"
+  ],
+  "versions": {
+   "blade_design_A": "Optimal Blade Twist and Chord (A)"
+  }
+ },
+ "B": {
+  "folder": "blade_design_B",
+  "title": "Designing a Full Blade",
+  "file": "blade.json",
+  "functions": [
+   "blade.json"
+  ],
+  "versions": {
+   "blade_design_B1": "Designing a Full Blade (B1: the 60-kW S816-family turbine)",
+   "blade_design_B2": "Designing a Full Blade (B2: a small wind turbine, SG604x airfoils)",
+   "blade_design_B3": "Designing a Full Blade (B3: a Dutch poldermill, 4 blades, curved plate)"
+  }
+ },
+ "T": {
+  "folder": "aero_tables",
+  "title": "Building Rotor Performance Tables",
+  "file": "tables.py",
+  "functions": [
+   "bem_sections",
+   "rotor_coefficients",
+   "performance_tables",
+   "pitch_sensitivity"
+  ],
+  "versions": {
+   "aero_tables_T1": "Building Rotor Performance Tables (T1: the NREL 5-MW)",
+   "aero_tables_T2": "Building Rotor Performance Tables (T2: the IEA 15-MW)",
+   "aero_tables_T3": "Building Rotor Performance Tables (T3: a small 2-m rotor, SG604x airfoils)"
+  }
+ },
+ "C": {
+  "folder": "control_C",
+  "title": "Wind Turbine Control Regions",
+  "file": "operating_point.py",
+  "functions": [
+   "operating_points"
+  ],
+  "versions": {
+   "control_C1": "Wind Turbine Control Regions (C1: the NREL 5-MW)",
+   "control_C2": "Wind Turbine Control Regions (C2: the IEA 15-MW)"
+  }
+ },
+ "D": {
+  "folder": "control_D",
+  "title": "Open-Loop Wind Turbine Rotor Dynamics",
+  "file": "rotor_dynamics.py",
+  "functions": [
+   "rotor_acceleration",
+   "simulate"
+  ],
+  "versions": {
+   "control_D1": "Open-Loop Wind Turbine Rotor Dynamics (D1: the NREL 5-MW)",
+   "control_D2": "Open-Loop Wind Turbine Rotor Dynamics (D2: the IEA 15-MW)"
+  }
+ },
+ "E": {
+  "folder": "control_E",
+  "title": "Wind Turbine Generator Torque Controller Law",
+  "file": "torque_law.py",
+  "functions": [
+   "generator_torque",
+   "torque_step",
+   "torque_controller"
+  ],
+  "versions": {
+   "control_E1": "Wind Turbine Generator Torque Controller Law (E1: the NREL 5-MW)",
+   "control_E2": "Wind Turbine Generator Torque Controller Law (E2: the IEA 15-MW)"
+  }
+ },
+ "F": {
+  "folder": "control_F",
+  "title": "Wind Turbine Collective Pitch Controller",
+  "file": "pitch_control.py",
+  "functions": [
+   "pitch_gains",
+   "start_pitch",
+   "pitch_step",
+   "pitch_actuator",
+   "pitch_controller"
+  ],
+  "versions": {
+   "control_F1": "Wind Turbine Collective Pitch Controller (F1: the NREL 5-MW)",
+   "control_F2": "Wind Turbine Collective Pitch Controller (F2: the IEA 15-MW)"
+  }
+ },
+ "G": {
+  "folder": "control_G",
+  "title": "Wind Turbine Supervisory Controller",
+  "file": "supervisor.py",
+  "functions": [
+   "feather_pitch",
+   "supervisor_step",
+   "supervisor"
+  ],
+  "versions": {
+   "control_G1": "Wind Turbine Supervisory Controller (G1: the NREL 5-MW)",
+   "control_G2": "Wind Turbine Supervisory Controller (G2: the IEA 15-MW)"
+  }
+ },
+ "H": {
+  "folder": "control_H",
+  "title": "Complete Wind Turbine Controller: Torque, Pitch, and Supervision",
+  "file": "controller.py",
+  "functions": [
+   "controller_params",
+   "controller_step",
+   "closed_loop_run"
+  ],
+  "versions": {
+   "control_H1": "Complete Wind Turbine Controller: Torque, Pitch, and Supervision (H1: the NREL 5-MW)",
+   "control_H2": "Complete Wind Turbine Controller: Torque, Pitch, and Supervision (H2: the IEA 15-MW)"
+  }
+ },
+ "I": {
+  "folder": "sizing_I",
+  "title": "Wind Turbine Design-Load Table Building Blocks",
+  "file": "design_loads.py",
+  "functions": [
+   "eog_wind",
+   "rayleigh_bins",
+   "fatigue_del",
+   "blade_frame",
+   "design_table",
+   "slm_loads"
+  ],
+  "versions": {
+   "sizing_I1": "Wind Turbine Design-Load Table Building Blocks (I1: the NREL 5-MW)",
+   "sizing_I2": "Wind Turbine Design-Load Table Building Blocks (I2: the IEA 15-MW)",
+   "sizing_I3": "Wind Turbine Design-Load Table Building Blocks (I3: the small SG604x turbine)"
+  }
+ },
+ "J": {
+  "folder": "sizing_J",
+  "title": "Blade Bending, Pitch Drive and Bearing",
+  "file": "blade_structure.py",
+  "functions": [
+   "flap_moment",
+   "cap_thickness",
+   "tip_deflection",
+   "stiffness_factor",
+   "tip_clearance",
+   "rotor_inertia",
+   "ring_life",
+   "actuator_torque"
+  ],
+  "versions": {
+   "sizing_J1": "Blade Bending, Pitch Drive and Bearing (J1: the NREL 5-MW)",
+   "sizing_J2": "Blade Bending, Pitch Drive and Bearing (J2: the IEA 15-MW)",
+   "sizing_J3": "Blade Bending, Pitch Drive and Bearing (J3: the small SG604x turbine)"
+  }
+ },
+ "K": {
+  "folder": "sizing_K",
+  "title": "Main Shaft, Main Bearings and Drivetrain",
+  "file": "drivetrain.py",
+  "functions": [
+   "shaft_stresses",
+   "shaft_check",
+   "shaft_diameter",
+   "hub_moment",
+   "bearing_ratings",
+   "gear_stages",
+   "generator_size",
+   "brake_stop"
+  ],
+  "versions": {
+   "sizing_K1": "Main Shaft, Main Bearings and Drivetrain (K1: the NREL 5-MW)",
+   "sizing_K2": "Main Shaft, Main Bearings and Drivetrain (K2: the IEA 15-MW)",
+   "sizing_K3": "Main Shaft, Main Bearings and Drivetrain (K3: the small SG604x turbine)"
+  }
+ },
+ "L": {
+  "folder": "sizing_L",
+  "title": "Tower Top and Tower",
+  "file": "tower.py",
+  "functions": [
+   "rna_mass",
+   "tower_top_moments",
+   "yaw_ring_life",
+   "yaw_drive_torque",
+   "shell_buckling",
+   "wall_thickness",
+   "tower_frequency",
+   "euler_buckling"
+  ],
+  "versions": {
+   "sizing_L1": "Tower Top and Tower (L1: the NREL 5-MW)",
+   "sizing_L2": "Tower Top and Tower (L2: the IEA 15-MW)",
+   "sizing_L3": "Tower Top and Tower (L3: the small SG604x turbine)"
+  }
+ },
+ "M": {
+  "folder": "vibration_M",
+  "title": "Beam Finite Elements and Tower Modes",
+  "file": "beam_fe.py",
+  "functions": [
+   "eb_element",
+   "timoshenko_element",
+   "assemble",
+   "natural_modes",
+   "tower_modes"
+  ],
+  "versions": {
+   "vibration_M1": "Beam Finite Elements and Tower Modes (M1: the NREL 5-MW)",
+   "vibration_M2": "Beam Finite Elements and Tower Modes (M2: the IEA 15-MW)",
+   "vibration_M3": "Beam Finite Elements and Tower Modes (M3: the small SG604x turbine)"
+  }
+ },
+ "N": {
+  "folder": "vibration_N",
+  "title": "Blade Sections and Blade Modes",
+  "file": "blade_modes.py",
+  "functions": [
+   "section_properties",
+   "blade_modes",
+   "mode_shape_poly"
+  ],
+  "versions": {
+   "vibration_N1": "Blade Sections and Blade Modes (N1: the NREL 5-MW)",
+   "vibration_N2": "Blade Sections and Blade Modes (N2: the IEA 15-MW)",
+   "vibration_N3": "Blade Sections and Blade Modes (N3: the small SG604x turbine)"
+  }
+ },
+ "O": {
+  "folder": "vibration_O",
+  "title": "Tower, Rotor-Nacelle Assembly and Foundation",
+  "file": "support_structure.py",
+  "functions": [
+   "frame_element",
+   "rna_rigid_body",
+   "footing_springs",
+   "support_modes",
+   "soft_stiff_window",
+   "frequency_sensitivity"
+  ],
+  "versions": {
+   "vibration_O1": "Tower, Rotor-Nacelle Assembly and Foundation (O1: the NREL 5-MW)",
+   "vibration_O2": "Tower, Rotor-Nacelle Assembly and Foundation (O2: the IEA 15-MW)",
+   "vibration_O3": "Tower, Rotor-Nacelle Assembly and Foundation (O3: the small SG604x turbine)"
+  }
+ },
+ "P": {
+  "folder": "vibration_P",
+  "title": "The Rotating Blade and the Campbell Diagram",
+  "file": "rotating_blade.py",
+  "functions": [
+   "geometric_stiffness",
+   "blade_campbell",
+   "southwell",
+   "coleman",
+   "nP_crossings"
+  ],
+  "versions": {
+   "vibration_P1": "The Rotating Blade and the Campbell Diagram (P1: the NREL 5-MW)",
+   "vibration_P2": "The Rotating Blade and the Campbell Diagram (P2: the IEA 15-MW)",
+   "vibration_P3": "The Rotating Blade and the Campbell Diagram (P3: the small SG604x turbine)"
+  }
+ },
+ "Q": {
+  "folder": "vibration_Q",
+  "title": "Forced Response and Dynamic Loads",
+  "file": "forced_response.py",
+  "functions": [
+   "imbalance_response",
+   "pitch_imbalance",
+   "aero_damping",
+   "newmark_modal",
+   "dynamic_amplification",
+   "lifetime_recheck"
+  ],
+  "versions": {
+   "vibration_Q1": "Forced Response and Dynamic Loads (Q1: the NREL 5-MW)",
+   "vibration_Q2": "Forced Response and Dynamic Loads (Q2: the IEA 15-MW)",
+   "vibration_Q3": "Forced Response and Dynamic Loads (Q3: the small SG604x turbine)"
+  }
+ },
+ "R": {
+  "folder": "control_R",
+  "title": "Active Tower Damping",
+  "file": "tower_damping.py",
+  "functions": [
+   "tower_rhs",
+   "thrust_slope",
+   "damper_gains",
+   "notch_step",
+   "notch_filter",
+   "fa_damper_step",
+   "fa_damper",
+   "ss_damper_step",
+   "ss_damper"
+  ],
+  "versions": {
+   "control_R1": "Active Tower Damping (R1: NREL 5-MW)",
+   "control_R2": "Active Tower Damping (R2: IEA 15-MW)"
+  }
+ },
+ "S": {
+  "folder": "control_S",
+  "title": "Individual Pitch Control",
+  "file": "ipc.py",
+  "functions": [
+   "coleman",
+   "inverse_coleman",
+   "flap_sensitivity",
+   "ipc_gains",
+   "ipc_step",
+   "ipc_controller",
+   "load_1p"
+  ],
+  "versions": {
+   "control_S1": "Individual Pitch Control (S1: NREL 5-MW)",
+   "control_S2": "Individual Pitch Control (S2: IEA 15-MW)"
+  }
+ },
+ "U": {
+  "folder": "control_U",
+  "title": "Yaw Control",
+  "file": "yaw.py",
+  "functions": [
+   "fit_cos_exponent",
+   "industrial_step",
+   "pi_step",
+   "yaw_run",
+   "yaw_metrics",
+   "tail_vane_moment"
+  ],
+  "versions": {
+   "control_U1": "Yaw Control (U1: NREL 5-MW)",
+   "control_U2": "Yaw Control (U2: IEA 15-MW)",
+   "control_U3": "Yaw Control (U3: small SG2M turbine)"
+  }
+ },
+ "V": {
+  "folder": "farm_V",
+  "title": "SCADA Data and Power Curves",
+  "file": "scada.py",
+  "functions": [
+   "operating",
+   "wrap",
+   "circ_mean",
+   "relative_offsets",
+   "free_stream",
+   "air_density",
+   "normalized_wind",
+   "bin_curve",
+   "power_coefficient",
+   "thrust_from_power"
+  ],
+  "versions": {
+   "farm_V1": "SCADA Data and Power Curves (V1: Kelmarsh)",
+   "farm_V2": "SCADA Data and Power Curves (V2: Penmanshiel)"
+  }
+ },
+ "W": {
+  "folder": "farm_W",
+  "title": "Wind Resource and Annual Energy",
+  "file": "resource.py",
+  "functions": [
+   "weibull",
+   "weibull_moments",
+   "weibull_mle",
+   "sector_rose",
+   "shear",
+   "aep",
+   "lcoe"
+  ],
+  "versions": {
+   "farm_W1": "Wind Resource and Annual Energy (W1: Kelmarsh)",
+   "farm_W2": "Wind Resource and Annual Energy (W2: Penmanshiel)",
+   "farm_W3": "Wind Resource and Annual Energy (W3: Horns Rev 1)",
+   "farm_W4": "Wind Resource and Annual Energy (W4: Lillgrund)",
+   "farm_W5": "Wind Resource and Annual Energy (W5: He Dreiht)"
+  }
+ },
+ "X": {
+  "folder": "farm_X",
+  "title": "The Wake of a Wind Turbine",
+  "file": "wake.py",
+  "functions": [
+   "jensen",
+   "gaussian",
+   "rotor_average",
+   "added_ti",
+   "pair_ratio"
+  ],
+  "versions": {
+   "farm_X1": "The Wake of a Wind Turbine (X1: Kelmarsh)",
+   "farm_X2": "The Wake of a Wind Turbine (X2: Penmanshiel)",
+   "farm_X3": "The Wake of a Wind Turbine (X3: Horns Rev 1)"
+  }
+ },
+ "Y": {
+  "folder": "farm_Y",
+  "title": "The Flow Through a Wind Farm",
+  "file": "farm.py",
+  "functions": [
+   "superpose",
+   "farm_flow",
+   "effective_ti",
+   "annual_energy",
+   "mst_length",
+   "layout_search"
+  ],
+  "versions": {
+   "farm_Y1": "The Flow Through a Wind Farm (Y1: Kelmarsh)",
+   "farm_Y2": "The Flow Through a Wind Farm (Y2: Penmanshiel)",
+   "farm_Y3": "The Flow Through a Wind Farm (Y3: Horns Rev 1)",
+   "farm_Y4": "The Flow Through a Wind Farm (Y4: Lillgrund)",
+   "farm_Y5": "The Flow Through a Wind Farm (Y5: He Dreiht)"
+  }
+ },
+ "Z": {
+  "folder": "farm_Z",
+  "title": "Wake Steering and Induction Control",
+  "file": "steering.py",
+  "functions": [
+   "jimenez_deflection",
+   "bp2016_wake",
+   "yawed_factors",
+   "derate_ratios",
+   "steered_flow",
+   "serial_refine",
+   "flap_load_analysis"
+  ],
+  "versions": {
+   "farm_Z1": "Wake Steering and Induction Control (Z1: Kelmarsh)",
+   "farm_Z2": "Wake Steering and Induction Control (Z2: Penmanshiel)",
+   "farm_Z3": "Wake Steering and Induction Control (Z3: Horns Rev 1)",
+   "farm_Z4": "Wake Steering and Induction Control (Z4: Lillgrund)",
+   "farm_Z5": "Wake Steering and Induction Control (Z5: He Dreiht)"
+  }
+ },
+ "AA": {
+  "folder": "farm_AA",
+  "title": "The Cost of Energy of a Wind Farm",
+  "file": "economics.py",
+  "functions": [
+   "turbine_cost",
+   "power_curve",
+   "aep",
+   "plant_lcoe",
+   "design_sweep",
+   "spacing_lcoe",
+   "uncertainty"
+  ],
+  "versions": {
+   "farm_AA1": "The Cost of Energy of a Wind Farm (AA1: Kelmarsh)",
+   "farm_AA2": "The Cost of Energy of a Wind Farm (AA2: Penmanshiel)",
+   "farm_AA3": "The Cost of Energy of a Wind Farm (AA3: Horns Rev 1)",
+   "farm_AA4": "The Cost of Energy of a Wind Farm (AA4: Lillgrund)",
+   "farm_AA5": "The Cost of Energy of a Wind Farm (AA5: He Dreiht)"
+  }
+ },
+ "AB": {
+  "folder": "farm_AB",
+  "title": "Storage, Curtailment and the Grid",
+  "file": "storage.py",
+  "functions": [
+   "revenue",
+   "curtail",
+   "storage_dispatch",
+   "storage_economics",
+   "firming",
+   "capacity_value",
+   "reactive"
+  ],
+  "versions": {
+   "farm_AB1": "Storage, Curtailment and the Grid (AB1: Kelmarsh)",
+   "farm_AB2": "Storage, Curtailment and the Grid (AB2: Penmanshiel)",
+   "farm_AB3": "Storage, Curtailment and the Grid (AB3: Horns Rev 1)",
+   "farm_AB4": "Storage, Curtailment and the Grid (AB4: Lillgrund)",
+   "farm_AB5": "Storage, Curtailment and the Grid (AB5: He Dreiht)"
+  }
+ }
+}

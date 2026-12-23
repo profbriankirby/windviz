@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "windviz"
+version = "0.1.0"
+description = "Visualizations for the wind energy course: draw and animate your own rotor, controller, modes and wind farm"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy", "scipy", "matplotlib", "imageio-ffmpeg"]
+
+[project.optional-dependencies]
+3d = ["pyvista"]                    # later releases: interactive 3-D views
+
+[project.scripts]
+windviz = "windviz.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+windviz = ["data/*.json", "data/cases/*.json.gz", "data/designs/*.json", "data/turbines/*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

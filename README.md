@@ -1,0 +1,64 @@
+# windviz
+
+Draw and animate **your own** wind-turbine homework: your rotor in 3-D, your rotor's power map,
+your controller flying the turbine through a gust, your vibration modes and Campbell diagram,
+and the flow through a wind farm with your wake models.  windviz is not graded; it is for you.
+
+## Install
+
+You need Python 3.9 or newer (the same Python you use for the course).  In a terminal:
+
+    pip install git+https://github.com/profbriankirby/windviz
+
+(windviz is not on PyPI: install it from this address, not with `pip install windviz`.)
+It brings numpy, scipy, matplotlib and imageio-ffmpeg; movies need nothing else.
+
+## Use
+
+Go to the folder that holds your `windpower` folder (the package you build in the course) and run
+
+    windviz status
+
+windviz runs your functions on each homework's visible cases -- the same cases as its design tool
+page -- and shows which families pass and which views that unlocks.  Then draw a view:
+
+    windviz rotor                  your rotor, still, from two directions
+    windviz rotor --movie          ... and spinning
+    windviz performance            your C_P and C_T maps (T), with your operating schedule (C)
+    windviz dashboard --movie      your controller (H) through a gust; --set case=storm for a storm
+    windviz modes --movie          your tower and blade modes (M, N), support structure (O), Campbell (P)
+    windviz farm                   one wake (X), a whole farm (Y), wake steering (Z)
+
+Pictures and movies are written to `windviz_out/` (change it with `--out <folder>`).
+
+| Option | What it does |
+|---|---|
+| `--package <folder>` | your windpower folder, if windviz does not find it |
+| `--version F2 B1 ...` | the versions you did (otherwise windviz finds the one that passes) |
+| `--level <n>` | draw a simpler level than your highest |
+| `--set key=value ...` | a view's settings, e.g. `windviz rotor --level 0 --set tsr=3 blades=4` |
+| `--reference` | draw the course's answers to the visible cases (where a view offers it), labeled |
+| `--fresh` | check every family again |
+
+`windviz list` shows every view's levels and what unlocks the next one.
+
+## What unlocks what
+
+| View | Levels |
+|---|---|
+| rotor | A: your Glauert-optimum blade; B: the blade you designed (blade.json) |
+| performance | T: your C_P and C_T maps; T + C: with your operating schedule |
+| dashboard | E, F, G, H: your whole controller in the course's turbine |
+| modes | M: tower; + N: blade; + O: support structure; + P: Campbell diagram |
+| farm | X: one wake; + Y: a whole farm; + Z: wake steering |
+
+A picture is only as right as the functions behind it, so a view unlocks only when its families
+pass their visible cases.
+
+## For the instructor
+
+`tools/freeze_cases.py` copies the courseware's visible cases into `src/windviz/data`;
+`tools/vendor_course.py` copies the course's simulation modules.  See `docs/PLAN.md`.
+
+Data: course cases and turbines from the course (turbine_courseware); the SCADA-based cases use the
+Kelmarsh and Penmanshiel open datasets (Plumley, Zenodo, CC BY 4.0).
