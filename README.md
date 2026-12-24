@@ -60,6 +60,9 @@ With E, F, G and H, your whole controller starts the turbine from rest, runs it 
 storm, in the course's plant (brake, pitch actuator).
 With T, I, J and N too, the blades carry your loads: your bending moment, cap strain, tip deflection and
 tip-tower clearance, the blades drawn bent, and a running DEL (quasi-static).
+With K, L and M, the loads go down the drivetrain and tower: your bearing moment, main-shaft
+stress and gearbox torques, the tower-top moments, the tower's bending, buckling utilization and
+deflection (the inset's "tower" view), and its frequencies (quasi-static).
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
 stretch their window with the speed.

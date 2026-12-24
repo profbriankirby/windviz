@@ -22,7 +22,8 @@ CAPABILITIES = [
     ("start_stop", "start-up and shut-down: your whole controller (torque, pitch, supervisor) in the course plant", ["E", "F", "G", "H"], True),
     ("blade_loads", "blade loads, quasi-static: your BEM's loads along the span, your bending moment, cap strain, "
                     "the blades drawn bent, tip-tower clearance, a running DEL, the blade's frequencies", ["T", "I", "J", "N"], True),
-    ("support_loads", "shaft, tower-top and tower loads, the tower drawn bent (quasi-static)", ["K", "L", "M"], False),
+    ("support_loads", "drivetrain and tower loads, quasi-static: your bearing moment, main-shaft stress, gearbox torques, "
+                      "tower-top moments, the tower's bending, buckling utilization and deflection, its frequencies", ["K", "L", "M"], True),
     ("dynamics", "tower and blade vibration in time, Campbell crossings, imbalance", ["M", "N", "O", "P", "Q"], False),
     ("tower_damping", "active tower damping on and off", ["R"], False),
     ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),

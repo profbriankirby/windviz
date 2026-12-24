@@ -1209,3 +1209,177 @@ class BladeLoads:
                       "sig_dn": [round(x / 1e6, 2) for x in L["sig_dn"]],
                       "N_root_kN": round(L["N_ax"][0] / 1e3, 1)}
         return st
+
+
+class SupportLoads:
+    """Build-up step 06: the drivetrain and tower loads of a running turbine (any source with the
+    rotor's wind U, speed, aerodynamic torque Q_aero and thrust T), QUASI-STATIC: the tower bends
+    at once to the present load, without swaying (the dynamics of families M-Q come in step 07).
+    Every update_s seconds of simulated time:
+      mean aerodynamic tilt and yaw moments  M_tilt, M_yaw (N m): the published turbine's per-bin
+                             values (K hub_moment case; they come from simulations in SHEARED wind,
+                             which the live rotor-averaged wind lacks), interpolated at U and scaled
+                             by T / T_bin(U), so they vanish with the thrust when the rotor stops
+      front-bearing moment   YOUR hub_moment (K): sqrt((W L1 + M_tilt)^2 + M_yaw^2)
+      main-shaft stresses    YOUR shaft_stresses (K) with M = that moment, Q = Q_aero, F = T:
+                             von Mises stress against S_y / gamma_m
+      gearbox torques        YOUR gear_stages (K) gives the ratio G and the number of stages n;
+                             with equal stages g = G^(1/n) the output torque of stage k is Q / g^k
+                             (ideal, no losses; the last stage drives the generator)
+      tower-top moments      YOUR tower_top_moments (L): fore-aft M_fa = T h_s - M_tilt + weights,
+                             side-side M_ss = Q
+      tower bending          statics below the top: M(z) = M_fa + T (z_top - z)        (N m)
+      tower axial force      N(z) = g (m_RNA + integral from z to the top of m dz)       (N)
+      wall stress            sigma(z) = N/(pi D t) + |M|/(pi D^2 t / 4)   (thin-walled tube, the
+                             compressed side; Pa)
+      buckling utilization   u(z) = sigma(z) / sigma_Rd(z), sigma_Rd = chi f_y / gamma_M1 with
+                             YOUR shell_buckling's chi (L; EN 1993-1-6) -- 1 is the limit
+      tower deflection       w(z) = T w_F(z) + M_fa w_M(z), the influence shapes from YOUR
+                             eb_element and assemble (M) on the clamped tower
+    The tower's frequencies (YOUR tower_frequency, L, and tower_modes, M) go to the notes.
+    inner: the running source; struct: homework.support_structure; fns: homework.support_functions."""
+
+    FORWARD = BladeLoads.FORWARD
+
+    def __init__(self, inner, struct, fns, update_s=0.25):
+        object.__setattr__(self, "inner", inner)
+        self.struct, self.fns = struct, fns
+        self.dt_s, self.inputs, self.yaw0 = inner.dt_s, inner.inputs, inner.yaw0
+        self.groups = dict(getattr(inner, "groups", {}))
+        self.k_update = max(1, int(round(update_s / inner.dt_s)))
+        top, sh, fq = struct["top"], struct["shell"], struct["freq"]
+        self.Ub = np.asarray(top["U_m_s"], float)                     # wind bins (m/s)
+        self.Tb = np.asarray(top["T_N"], float)                       # their thrust (N)
+        self.tilt_b = np.asarray(struct["hub"]["M_tilt_Nm"], float)   # their mean aero tilt (N m)
+        self.yaw_b = np.asarray(struct["hub"]["M_yaw_Nm"], float)
+        self.z = np.asarray(fq["z_m"], float)                         # station heights (m)
+        self.D, self.t = np.asarray(sh["D_m"], float), np.asarray(sh["t_m"], float)
+        self.m = np.asarray(fq["m_kg_m"], float)
+        self.m_RNA = float(top["m_rotor_kg"]) + float(top["m_nac_kg"])
+        # tower mass above each station (trapezoids from the top down)
+        seg = 0.5 * (self.m[1:] + self.m[:-1]) * np.diff(self.z)
+        self.m_above = np.concatenate((np.cumsum(seg[::-1])[::-1], [0.0]))
+        self.A = np.pi * self.D * self.t                              # wall area (m^2)
+        self.Wmod = np.pi * self.D ** 2 * self.t / 4.0                # section modulus (m^3)
+        self.sig_Rd = np.asarray(fns["sig_Rd_Pa"], float)
+        self.wF, self.wM = np.asarray(fns["w_force_m_per_N"], float), np.asarray(fns["w_moment_m_per_Nm"], float)
+        self.allow_shaft = float(struct["check"]["S_y_Pa"]) / float(struct["check"]["gamma_m"])
+        self.G, self.n_st = fns["G"], fns["stages"]
+        self.g_st = self.G ** (1.0 / max(self.n_st, 1))
+        self.channels = dict(inner.channels)
+        self.channels.update({
+            "M_bear": {"label": "bending moment at the front main bearing", "sym": "M_bearing", "unit": "MN m", "family": "K"},
+            "shaft_vm": {"label": "main-shaft von Mises stress", "sym": "sigma_vM", "unit": "MPa", "family": "K"}})
+        for k in range(1, self.n_st + 1):
+            self.channels["Q_st%d" % k] = {
+                "label": "gearbox stage %d output torque%s" % (k, " (generator shaft)" if k == self.n_st else ""),
+                "sym": "Q_%d" % k, "unit": "kN m", "family": "K"}
+        self.channels.update({
+            "M_fa_top": {"label": "tower-top fore-aft moment", "sym": "M_fa", "unit": "MN m", "family": "L"},
+            "M_ss_top": {"label": "tower-top side-side moment (rotor torque)", "sym": "M_ss", "unit": "MN m", "family": "L"},
+            "M_base": {"label": "tower-base bending moment", "sym": "M_base", "unit": "MN m", "family": "L"},
+            "sig_base": {"label": "tower-base wall stress (compressed side)", "sym": "sigma_base", "unit": "MPa", "family": "L"},
+            "util": {"label": "buckling utilization, largest on the tower", "sym": "u", "unit": "", "family": "L"},
+            "tower_defl": {"label": "tower-top deflection (fore-aft)", "sym": "w_top", "unit": "m", "family": "M"}})
+        self._fixed_scales()
+        self.loads = None
+        self.n = 0
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "inner"), name)
+
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name in self.FORWARD:
+            setattr(self.inner, name, value)
+
+    def set(self, key, value):
+        self.inner.set(key, value)
+
+    def reset(self):
+        self.inner.reset()
+        self.loads, self.n = None, 0
+
+    def reset_loads(self):
+        """Forget the loads (and step 05's below, if any), as after a change of the starting wind."""
+        if hasattr(self.inner, "reset_loads"):
+            self.inner.reset_loads()
+        self.loads, self.n = None, 0
+
+    def _loads(self, U, T, Q):
+        """The quasi-static loads at wind U (m/s), thrust T (N), aerodynamic torque Q (N m)."""
+        Tb = float(np.interp(U, self.Ub, self.Tb))
+        f = T / Tb if Tb > 0 else 0.0                                  # tilt and yaw follow the thrust
+        mt = f * float(np.interp(U, self.Ub, self.tilt_b))
+        my = f * float(np.interp(U, self.Ub, self.yaw_b))
+        hub, top = self.struct["hub"], self.struct["top"]
+        hm = self.fns["hub_moment"](W_N=hub["W_N"], L1_m=hub["L1_m"], M_tilt_Nm=[mt], M_yaw_Nm=[my],
+                                    M_tilt_design_Nm=hub["M_tilt_design_Nm"], M_yaw_design_Nm=hub["M_yaw_design_Nm"],
+                                    gamma_f=hub["gamma_f"])
+        Mb = float(np.ravel(hm["M_bend_Nm"])[0])
+        sh = self.struct["shaft"]
+        ss = self.fns["shaft_stresses"](d_m=sh["d_m"], k=sh["k"], M_Nm=Mb, Q_Nm=Q, F_N=T)
+        tt = self.fns["tower_top_moments"](U_m_s=[U], T_N=[T], Q_Nm=[Q], M_tilt_Nm=[mt], M_yaw_Nm=[my],
+                                           **{k: top[k] for k in ("h_s_m", "m_rotor_kg", "x_rot_m", "m_nac_kg",
+                                                                  "x_nac_m", "U_rated_m_s", "scale")})
+        Mfa, Mss = float(np.ravel(tt["M_fa_Nm"])[0]), float(np.ravel(tt["M_ss_Nm"])[0])
+        Mz = Mfa + T * (self.z[-1] - self.z)                           # N m along the tower
+        Nz = 9.81 * (self.m_RNA + self.m_above)                       # N
+        sig = Nz / self.A + np.abs(Mz) / self.Wmod                    # Pa, compressed side
+        util = sig / self.sig_Rd
+        w = T * self.wF + Mfa * self.wM                               # m at the stations
+        k = int(np.argmax(util))
+        return {"M_bear": Mb, "vm": float(np.ravel(ss["von_mises_Pa"])[0]), "M_fa": Mfa, "M_ss": Mss,
+                "Mz": Mz, "sig": sig, "util": util, "k_util": k, "w": w,
+                "Q_st": [Q / self.g_st ** j for j in range(1, self.n_st + 1)]}
+
+    def _fixed_scales(self):
+        """Design scales: the rated bin's thrust and torque x 1.6 for gusts (tower moments, shaft
+        stress, deflection); utilization 0 to 1.2 with the limit 1 marked."""
+        top = self.struct["top"]
+        Ur = float(top["U_rated_m_s"])
+        T0 = float(np.interp(Ur, self.Ub, self.Tb))
+        Q0 = float(np.interp(Ur, self.Ub, np.asarray(top["Q_Nm"], float)))
+        L0 = self._loads(Ur, T0, Q0)
+        self.L0 = L0
+        def put(key, top_v, ref=None, label=None, place=None):
+            c = dict(self.channels[key], max=float(top_v))
+            if ref is not None:
+                c["ref"] = {"value": float(ref), "label": label % ref, "place": place}
+            self.channels[key] = c
+        put("M_bear", 1.6 * L0["M_bear"] / 1e6)
+        put("shaft_vm", max(1.6 * L0["vm"], 1.1 * self.allow_shaft) / 1e6, self.allow_shaft / 1e6, "allowable %.0f", "above")
+        for j in range(self.n_st):
+            put("Q_st%d" % (j + 1), 1.2 * L0["Q_st"][j] / 1e3)
+        put("M_fa_top", 1.6 * abs(L0["M_fa"]) / 1e6)
+        put("M_ss_top", 1.2 * abs(L0["M_ss"]) / 1e6)
+        put("M_base", 1.6 * abs(L0["Mz"][0]) / 1e6)
+        put("sig_base", 1.6 * L0["sig"][0] / 1e6)
+        put("util", 1.2, 1.0, "limit %.0f", "above")
+        put("tower_defl", 1.6 * abs(L0["w"][-1]))
+
+    def tower_setup(self):
+        """The tower inset's static data: stations, geometry, scales, frequencies."""
+        top = self.struct["top"]
+        return {"z_m": self.z.tolist(), "D_m": self.D.tolist(), "t_m": self.t.tolist(),
+                "h_s_m": top["h_s_m"], "x_rot_m": top["x_rot_m"], "x_nac_m": top["x_nac_m"],
+                "M_MNm": 1.6 * float(np.max(np.abs(self.L0["Mz"]))) / 1e6,
+                "w_m": 1.6 * float(np.max(np.abs(self.L0["w"]))), "exaggerate": 20.0,
+                "f_tower_Hz": self.fns["f_tower_Hz"], "f1_rayleigh_Hz": self.fns["f1_rayleigh_Hz"],
+                "window_Hz": self.fns["window_Hz"], "G": self.G, "stages": self.n_st}
+
+    def step(self):
+        st = self.inner.step()
+        v = st["values"]
+        if self.n % self.k_update == 0 or self.loads is None:
+            self.loads = self._loads(max(v.get("U", 0.0), 0.1), 1e3 * v.get("thrust_kN", 0.0), 1e6 * v.get("Q_aero", 0.0))
+        self.n += 1
+        L = self.loads
+        v.update({"M_bear": L["M_bear"] / 1e6, "shaft_vm": L["vm"] / 1e6, "M_fa_top": L["M_fa"] / 1e6,
+                  "M_ss_top": L["M_ss"] / 1e6, "M_base": L["Mz"][0] / 1e6, "sig_base": L["sig"][0] / 1e6,
+                  "util": float(L["util"][L["k_util"]]), "tower_defl": float(L["w"][-1])})
+        for j, q in enumerate(L["Q_st"]):
+            v["Q_st%d" % (j + 1)] = q / 1e3
+        st["tower"] = {"M": [round(x / 1e6, 3) for x in L["Mz"]], "util": [round(float(x), 4) for x in L["util"]],
+                       "w": [round(float(x), 4) for x in L["w"]]}
+        return st

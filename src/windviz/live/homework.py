@@ -397,3 +397,98 @@ def blade_functions(pkg, struct):
                 "blade_mass_kg": float(md["mass_kg"])}, None
     except Exception as e:
         return None, "could not run your blade functions (%s: %s)" % (type(e).__name__, e)
+
+
+# ---------------------------------------------------------------------------------------------
+# Build-up step 06: the drivetrain and the tower (families K, L, M)
+# ---------------------------------------------------------------------------------------------
+def support_structure(turbine):
+    """The published drivetrain and tower for step 06, from the PUBLIC visible cases (no answers):
+      K shaft_stresses   main-shaft outer diameter d (m) and hollow ratio k
+      K shaft_check      yield strength S_y (Pa) and material factor gamma_m (the allowable S_y/gamma_m)
+      K hub_moment       rotor weight W (N), rotor center to front bearing L1 (m), the mean
+                         aerodynamic tilt and yaw moments of each wind bin (N m; from the published
+                         turbine's simulations in sheared wind), their design values, gamma_f
+      K gear_stages      rated generator and rotor speeds (rpm), largest stage ratio
+      L tower_top_moments  wind bins U (m/s) and their thrust T (N) and torque Q (N m), shaft height
+                         above the tower top h_s, rotor and nacelle masses and positions (m)
+      L shell_buckling   tower stations' outer diameter D and wall t (m), E, f_y (Pa), Q, segment length
+      L wall_thickness   partial factor gamma_M1 of buckling
+      L tower_frequency  station heights z (m), EI (N m^2), m (kg/m), top mass, speed range (rpm)
+      M tower_modes      the same tower for your finite elements, with the top inertia (kg m^2)
+    Returns (dict, None) or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "drivetrain and tower loads need a published turbine"
+        need = {k: _case_inputs(f, fn, who) for k, (f, fn) in {
+            "shaft": ("K", "shaft_stresses"), "check": ("K", "shaft_check"), "hub": ("K", "hub_moment"),
+            "gear": ("K", "gear_stages"), "top": ("L", "tower_top_moments"), "shell": ("L", "shell_buckling"),
+            "wall": ("L", "wall_thickness"), "freq": ("L", "tower_frequency"), "modes": ("M", "tower_modes")}.items()}
+        missing = [k for k, v in need.items() if not v]
+        if missing:
+            return None, "the visible cases of K, L and M lack the %s's data (%s)" % (who, ", ".join(missing))
+        return need, None
+    except Exception as e:
+        return None, "could not read the drivetrain and tower data (%s: %s)" % (type(e).__name__, e)
+
+
+def support_functions(pkg, struct):
+    """Your functions for step 06, the fixed parts run once on the published turbine:
+      K hub_moment, shaft_stresses       live (every update)
+      K gear_stages                      once: overall ratio G and the number of stages
+      L tower_top_moments                live
+      L shell_buckling                   once: the buckling reduction factor chi of every station,
+                                         so the resistance sigma_Rd = chi f_y / gamma_M1
+      L tower_frequency                  once: f1 (Rayleigh) and the soft-stiff window
+      M eb_element, assemble             once: the tower's stiffness K on the L stations; with the
+                                         base clamped (w = theta = 0), K u = F solved for a unit
+                                         force and a unit moment at the top gives the static
+                                         deflection shapes (influence vectors)
+      M tower_modes                      once: f1, f2 of the tower with its rotor and nacelle
+    Returns (dict, None) or (None, why)."""
+    try:
+        K, L, M = _module(pkg, "K"), _module(pkg, "L"), _module(pkg, "M")
+        for mod, name, fn in ((K, "K", "hub_moment"), (K, "K", "shaft_stresses"), (K, "K", "gear_stages"),
+                              (L, "L", "tower_top_moments"), (L, "L", "shell_buckling"), (L, "L", "tower_frequency"),
+                              (M, "M", "eb_element"), (M, "M", "assemble"), (M, "M", "tower_modes")):
+            if mod is None or not callable(getattr(mod, fn, None)):
+                return None, "no %s (family %s) in your windpower folder" % (fn, name)
+        gs = K.gear_stages(**struct["gear"])
+        sh = struct["shell"]
+        bk = L.shell_buckling(**sh)
+        chi = np.ravel(np.asarray(bk["chi"], float))
+        sig_Rd = chi * float(sh["f_y_Pa"]) / float(struct["wall"]["gamma_M1"])        # Pa
+        fr = L.tower_frequency(**struct["freq"])
+        md = M.tower_modes(**struct["modes"])
+        # the tower's static stiffness from your elements, on the L stations (one element each)
+        z = np.asarray(struct["freq"]["z_m"], float)
+        EI = np.asarray(struct["freq"]["EI_Nm2"], float)
+        mm = np.asarray(struct["freq"]["m_kg_m"], float)
+        Ke, Me = [], []
+        for e in range(z.size - 1):
+            el = M.eb_element(EI_Nm2=0.5 * (EI[e] + EI[e + 1]), m_kg_m=0.5 * (mm[e] + mm[e + 1]), L_m=z[e + 1] - z[e])
+            Ke.append(np.asarray(el["K"], float).tolist()); Me.append(np.asarray(el["M"], float).tolist())
+        G = M.assemble(K_elements=Ke, M_elements=Me)
+        Kg = np.asarray(G["K"], float)
+        free = np.arange(2, Kg.shape[0])                                  # base clamped: dofs 0, 1
+        F = np.zeros((Kg.shape[0], 2)); F[-2, 0] = 1.0; F[-1, 1] = 1.0  # unit top force, unit top moment
+        u = np.zeros_like(F)
+        u[free] = np.linalg.solve(Kg[np.ix_(free, free)], F[free])
+        return {"hub_moment": K.hub_moment, "shaft_stresses": K.shaft_stresses,
+                "tower_top_moments": L.tower_top_moments,
+                "G": float(np.ravel(gs["G"])[0]), "stages": int(round(float(np.ravel(gs["stages"])[0]))),
+                "sig_Rd_Pa": sig_Rd.tolist(), "chi": chi.tolist(),
+                "f1_rayleigh_Hz": float(np.ravel(fr["f1_Hz"])[0]),
+                "window_Hz": [float(np.ravel(fr["window_lo_Hz"])[0]), float(np.ravel(fr["window_hi_Hz"])[0])],
+                "f_tower_Hz": [float(x) for x in np.ravel(md["f_Hz"])],
+                "w_force_m_per_N": u[0::2, 0].tolist(), "w_moment_m_per_Nm": u[0::2, 1].tolist()}, None
+    except Exception as e:
+        return None, "could not run your drivetrain and tower functions (%s: %s)" % (type(e).__name__, e)
+
+
+def support_hub_height(turbine):
+    """Hub height (m) of a published turbine from the J tip_clearance case (None if missing)."""
+    who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+    c = _case_inputs("J", "tip_clearance", who) if who else None
+    return float(c["z_hub_m"]) if c else None

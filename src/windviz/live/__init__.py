@@ -75,9 +75,42 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
         else:
             out = (wrapped, out[1], out[2], out[3].replace("(build-up step 04)", "with your blade loads (build-up step 05)")
                    .replace("(build-up step 03)", "with your blade loads (build-up step 05)"))
+    if (top >= 6 and "support_loads" in caps["on"] and out[0].package_path is not None
+            and "thrust_kN" in out[0].channels and "Q_aero" in out[0].channels):
+        wrapped, why = _support_loads(out[0], d)
+        if wrapped is None:
+            out[2].append(why + ": drivetrain and tower loads not shown")
+        else:
+            lab = out[3]
+            if "with your blade loads" in lab:
+                lab = lab.replace("with your blade loads (build-up step 05)", "with your blade, drivetrain and tower loads (build-up step 06)")
+            else:
+                lab = lab.replace("(build-up step 04)", "with your drivetrain and tower loads (build-up step 06)") \
+                         .replace("(build-up step 03)", "with your drivetrain and tower loads (build-up step 06)")
+            out = (wrapped, out[1], out[2], lab)
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
+
+
+def layer(src, cls):
+    """The source layer of class cls inside src (step 06 wraps step 05 wraps a turbine), or None."""
+    while src is not None:
+        if isinstance(src, cls):
+            return src
+        src = src.__dict__.get("inner")
+    return None
+
+
+def _support_loads(src, d):
+    """Step 06: wrap a running source with your drivetrain and tower loads (sources.SupportLoads)."""
+    struct, why = homework.support_structure(d["name"])
+    if struct is None:
+        return None, why
+    fns, why = homework.support_functions(src.package_path, struct)
+    if fns is None:
+        return None, why
+    return sources.SupportLoads(src, struct, fns), None
 
 
 def _blade_loads(src, d, say):
@@ -258,7 +291,8 @@ def _supervised(pkg, d, R, B, caps, U, yaw_deg, say):
 FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (family C)",
                  "E": "your torque law (family E)", "H": "your controller (family H: E, F, G inside)",
                  "I": "your design loads (family I)", "J": "your blade sizing (family J)",
-                 "N": "your blade modes (family N)",
+                 "K": "your drivetrain (family K)", "L": "your tower sizing (family L)",
+                 "M": "your tower finite elements (family M)", "N": "your blade modes (family N)",
                  "T": "your performance tables (family T)"}
 
 
@@ -281,8 +315,10 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     eng = engine.Engine(src, speed=speed)
     # the time charts' first signals (the page fills up to 8 from the rest)
     order = ("U", "power_MW", "rpm", "pitch", "Cp", "thrust_kN", "lambda", "region", "mode")
-    if isinstance(src, sources.BladeLoads):    # step 05: the blade loads first
+    if layer(src, sources.BladeLoads):         # step 05: the blade loads first
         order = ("U", "power_MW", "rpm", "pitch", "M_root", "tip_defl", "clearance", "eps_cap", "DEL_root")
+    if layer(src, sources.SupportLoads):       # step 06: the drivetrain and tower
+        order = ("U", "power_MW", "thrust_kN", "M_root", "shaft_vm", "M_fa_top", "M_base", "util", "tower_defl")
     first = [k for k in order if k in src.channels]
 
     def setup():
@@ -290,7 +326,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
                 "families": FAMILY_LABELS, "source": label, "yaw0_deg": src.yaw0, "plot_first": first,
                 "groups": getattr(src, "groups", {}),
                 "bend": (dict(src.bend_setup(), fracs=src.DISP, root_m=sc["blade_root_m"], length_m=sc["blade_length_m"])
-                         if isinstance(src, sources.BladeLoads) else None),
+                         if layer(src, sources.BladeLoads) else None),
+                "tower": (dict(src.tower_setup(), z_hub_m=homework.support_hub_height(getattr(src, "turbine_name", None)))
+                          if layer(src, sources.SupportLoads) else None),
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)
 

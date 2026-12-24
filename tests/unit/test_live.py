@@ -477,3 +477,58 @@ def test_blade_loads_quasi_static():
     for _ in range(int(12.0 / src.dt_s)):
         v = src.step()["values"]
     assert v["DEL_root"] == 0.0                         # a steady moment has no cycles
+
+
+class _ThrustRotor(_SteadyRotor):
+    """_SteadyRotor with thrust and aerodynamic torque (step 06's inputs)."""
+    channels = dict(_SteadyRotor.channels,
+                    thrust_kN={"label": "rotor thrust", "sym": "T", "unit": "kN", "family": None},
+                    Q_aero={"label": "aerodynamic torque", "sym": "Q_aero", "unit": "MN m", "family": None})
+
+    def step(self):
+        st = super().step()
+        st["values"].update({"thrust_kN": 500.0, "Q_aero": 3.0})
+        return st
+
+
+def test_support_loads_quasi_static():
+    """With toy K, L, M results (NOT the course's methods): the tower statics below the top, the
+    buckling utilization, the deflection by superposition and the gearbox torques are wired as
+    documented in sources.SupportLoads."""
+    z = np.linspace(0.0, 80.0, 9)
+    struct = {"top": {"U_m_s": [4.0, 10.0, 25.0], "T_N": [2e5, 5e5, 2e5], "Q_Nm": [5e5, 3e6, 3e6],
+                      "h_s_m": 2.0, "m_rotor_kg": 1e5, "x_rot_m": -5.0, "m_nac_kg": 2e5, "x_nac_m": 2.0,
+                      "U_rated_m_s": 10.0, "scale": 1.5},
+              "hub": {"W_N": 1e6, "L1_m": 1.0, "M_tilt_Nm": [0.0, 0.0, 0.0], "M_yaw_Nm": [0.0, 0.0, 0.0],
+                      "M_tilt_design_Nm": 0.0, "M_yaw_design_Nm": 0.0, "gamma_f": 1.35},
+              "shaft": {"d_m": 0.6, "k": 0.0}, "check": {"S_y_Pa": 4.4e8, "gamma_m": 1.1},
+              "shell": {"D_m": [5.0] * 9, "t_m": [0.03] * 9}, "freq": {"z_m": z.tolist(), "m_kg_m": [4000.0] * 9}}
+
+    def hub_moment(W_N, L1_m, M_tilt_Nm, M_yaw_Nm, **kw):     # toy: weight only
+        return {"M_bend_Nm": [W_N * L1_m + M_tilt_Nm[0]]}
+
+    def shaft_stresses(d_m, k, M_Nm, Q_Nm, F_N):            # toy: torsion of a solid shaft
+        return {"von_mises_Pa": [3 ** 0.5 * 16 * Q_Nm / (np.pi * d_m ** 3)]}
+
+    def tower_top_moments(U_m_s, T_N, Q_Nm, M_tilt_Nm, M_yaw_Nm, h_s_m, **kw):   # toy: thrust x shaft height
+        return {"M_fa_Nm": [T_N[0] * h_s_m], "M_ss_Nm": [Q_Nm[0]]}
+
+    fns = {"hub_moment": hub_moment, "shaft_stresses": shaft_stresses, "tower_top_moments": tower_top_moments,
+           "G": 100.0, "stages": 2, "sig_Rd_Pa": [2e8] * 9, "chi": [0.6] * 9, "f1_rayleigh_Hz": 0.3,
+           "window_Hz": [0.2, 0.35], "f_tower_Hz": [0.3, 2.0],
+           "w_force_m_per_N": (np.linspace(0, 1, 9) ** 2 * 1e-6).tolist(), "w_moment_m_per_Nm": [0.0] * 9}
+    src = sources.SupportLoads(_ThrustRotor(), struct, fns)
+    st = src.step()
+    v, tw = st["values"], st["tower"]
+    T, Mfa = 5e5, 5e5 * 2.0
+    assert v["M_fa_top"] == pytest.approx(Mfa / 1e6)
+    assert v["M_base"] == pytest.approx((Mfa + T * 80.0) / 1e6)              # M(z) = M_fa + T (z_top - z)
+    N0 = 9.81 * (3e5 + 4000.0 * 80.0)                                        # RNA plus the whole tower
+    sig0 = N0 / (np.pi * 5.0 * 0.03) + (Mfa + T * 80.0) / (np.pi * 25.0 * 0.03 / 4)
+    assert v["sig_base"] == pytest.approx(sig0 / 1e6, rel=1e-6)
+    assert tw["util"][0] == pytest.approx(sig0 / 2e8, abs=1e-4) and v["util"] == pytest.approx(max(tw["util"]), abs=1e-4)
+    assert v["tower_defl"] == pytest.approx(T * 1e-6, rel=1e-6)              # T w_F at the top
+    assert v["Q_st1"] == pytest.approx(3e3 / 10.0) and v["Q_st2"] == pytest.approx(3e3 / 100.0)   # g = 100^(1/2)
+    assert v["shaft_vm"] == pytest.approx(3 ** 0.5 * 16 * 3e6 / (np.pi * 0.216) / 1e6)
+    ts = src.tower_setup()
+    assert ts["exaggerate"] == 20.0 and len(ts["z_m"]) == 9 and ts["M_MNm"] > 0

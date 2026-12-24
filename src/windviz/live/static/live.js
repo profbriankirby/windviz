@@ -397,7 +397,7 @@ function sizeInset() {
   // aerodynamics: one inset at the lower right.  Bending: the blade at the LOWER LEFT (#inset2) and
   // the narrow stress and shear panels at the LOWER RIGHT (#inset), both the same height so their
   // height axes line up, clear of the turbine in the middle.  The selector sits under the right one.
-  const ins = $('inset'), ins2 = $('inset2'), bend = !!(insetMode === 'bend' && setup && setup.bend);
+  const ins = $('inset'), ins2 = $('inset2'), bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower)));
   // height: at most 330 px, and short enough to stay below the readout at the top left
   const up = 104, w = 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
   ins.style.width = Math.round(w * K) + 'px'; ins.style.height = Math.round(h * K) + 'px';
@@ -408,22 +408,30 @@ function sizeInset() {
   const sel = $('insetsel');
   sel.style.right = '8px'; sel.style.bottom = Math.round((up - 26) * K) + 'px';
   sel.style.fontSize = (13 * K).toFixed(1) + 'px';
-  ins.title = bend ? 'blade 1: spar-cap stress of the downwind face and shear force along the span'
-                   : 'the blade section at 2/3 R, seen from the tip: velocities and forces';
+  ins.title = !bend ? 'the blade section at 2/3 R, seen from the tip: velocities and forces'
+            : insetMode === 'tower' ? 'the tower: bending moment and buckling utilization along its height'
+            : 'blade 1: spar-cap stress of the downwind face and shear force along the span';
+  ins2.title = insetMode === 'tower' ? 'the tower and the rotor-nacelle assembly from the side, deflection exaggerated'
+             : 'blade 1 pointing down, seen from the side: loads, bent shape, clearance';
 }
 document.querySelectorAll('#insetsel button').forEach((bt) => {
   bt.onclick = () => { insetMode = bt.dataset.inset; localStorage.setItem('windviz.inset', insetMode); sizeInset(); };
 });
 function drawInset() {
-  const sel = $('insetsel'), offer = !!(setup && setup.bend && setup.section);
+  // the views on offer: aerodynamics (with the section), bending (step 05), tower (step 06)
+  const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower) };
+  const sel = $('insetsel'), offer = (have.bend || have.tower) && have.aero;
   sel.hidden = !offer || !last;
+  const mode = have[insetMode] ? insetMode : 'aero';
   sel.querySelectorAll('button').forEach((bt) => {
-    bt.classList.toggle('on', bt.dataset.inset === (offer ? insetMode : 'aero'));
+    bt.hidden = !have[bt.dataset.inset];
+    bt.classList.toggle('on', bt.dataset.inset === mode);
     bt.style.fontSize = 'inherit';
   });
-  if (offer && insetMode === 'bend' && last && last.state.bend) {
-    if (!$('inset').dataset.bend) { $('inset').dataset.bend = '1'; sizeInset(); }
-    return drawBend();
+  const two = (mode === 'bend' && last && last.state.bend) ? 'bend' : (mode === 'tower' && last && last.state.tower) ? 'tower' : '';
+  if (two) {
+    if ($('inset').dataset.bend !== two) { $('inset').dataset.bend = two; sizeInset(); }
+    return two === 'bend' ? drawBend() : drawTower();
   }
   if ($('inset').dataset.bend) { delete $('inset').dataset.bend; sizeInset(); }
   $('inset2').hidden = true;
@@ -613,6 +621,98 @@ function drawBend() {
   g.font = font(8.5 * K); g.textAlign = 'left'; g.fillStyle = '#6b7782';
   g.fillText('allowable \u2212' + fmt(b.allow_c_MPa) + ' MPa' + (b.allow_c_MPa > S ? ' (off scale)' : ' (dashed)'), x1, yb + 27 * K);
   g.fillText('axial force at root ' + fmt(p.N_root_kN) + ' kN', x1, yb + 40 * K);
+}
+
+// ---------------------------------------------------------------------------
+// The tower inset (step 06): at the LOWER LEFT the tower and the rotor-nacelle assembly from the
+// side (wind from the left), true scale except the deflection, which is drawn EXAGGERATED
+// (setup.tower.exaggerate, x20: a 0.5 m sway is invisible on a 150 m tower), the undeflected
+// tower dashed, the thrust T at the hub and the weights at their centers of mass; at the LOWER
+// RIGHT, on the same height map, the tower's bending moment M(z) = M_fa + T (z_top - z) and the
+// buckling utilization u(z) = sigma / (chi f_y / gamma_M1) with the limit 1 dashed.  Values from
+// the source (sources.SupportLoads: your K, L, M functions).
+// ---------------------------------------------------------------------------
+function drawTower() {
+  const b = setup.tower, st = last.state, p = st.tower, v = st.values;
+  const prep = (cv) => {
+    cv.hidden = false;
+    const s = devicePixelRatio, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * s) || cv.height !== Math.round(H * s)) { cv.width = Math.round(W * s); cv.height = Math.round(H * s); }
+    const g = cv.getContext('2d');
+    g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
+    return [g, W, H];
+  };
+  const [g2, W2, H] = prep($('inset2')), [g, W] = prep($('inset'));
+  const top = 66 * K, bot = 58 * K, pad = 6 * K, ex = b.exaggerate;
+  const z = b.z_m, ztop = z[z.length - 1], zhub = b.z_hub_m || ztop + b.h_s_m;
+  const zmin = 0, zmax = zhub + 0.06 * zhub;
+  const xmin = Math.min(b.x_rot_m, -Math.max(...b.D_m) / 2) - 6;
+  const xmax = Math.max(...b.D_m) / 2 + ex * b.w_m + 4;
+  const k = Math.min((H - top - bot) / (zmax - zmin), (W2 - 2 * pad) / (xmax - xmin));
+  const X = (x) => pad + (x - xmin) * k, Y = (zz) => top + (zmax - zz) * k, yb = Y(zmin);
+  // ---- left canvas ----
+  [['tower and nacelle, side view', '#34495e', 10.5], ['wind \u2192   heights to scale', '#6b7782', 8.5],
+   ['deflection drawn \u00d7' + String(ex), '#c0392b', 8.5], ['(fore-aft, quasi-static)', '#6b7782', 8.5]].forEach(([txt, col, fs], i) => {
+    g2.fillStyle = col; g2.font = font(fs * K); g2.textAlign = 'left'; g2.fillText(txt, 6 * K, (14 + 13 * i) * K);
+  });
+  const outline = (gg, sh) => {             // the tower's outline, its centerline moved by sh[i] (m)
+    gg.beginPath();
+    z.forEach((zz, i) => { const xx = X(sh[i] - b.D_m[i] / 2); i ? gg.lineTo(xx, Y(zz)) : gg.moveTo(xx, Y(zz)); });
+    for (let i = z.length - 1; i >= 0; i--) gg.lineTo(X(sh[i] + b.D_m[i] / 2), Y(z[i]));
+    gg.closePath();
+  };
+  g2.save(); g2.setLineDash([4 * K, 3 * K]); g2.strokeStyle = '#95a5a6'; g2.lineWidth = 1 * K;
+  outline(g2, z.map(() => 0)); g2.stroke(); g2.restore();
+  const sh = p.w.map((w) => ex * w);
+  outline(g2, sh); g2.fillStyle = '#d5dde5'; g2.fill(); g2.strokeStyle = '#2c3e50'; g2.lineWidth = 1.4 * K; g2.stroke();
+  // the rotor-nacelle assembly on the bent top: tilted with the top's slope (exaggerated alike)
+  const n = z.length, slope = (sh[n - 1] - sh[n - 2]) / (z[n - 1] - z[n - 2]);
+  const R = (x, zz) => [X(sh[n - 1] + x + slope * (zz - ztop)), Y(zz - slope * x)];   // small-angle turn about the top
+  const nac = [[b.x_rot_m, ztop + 0.3 * b.h_s_m], [Math.max(b.x_nac_m, 0) + 0.5 * b.D_m[n - 1] + 3, ztop + 0.3 * b.h_s_m],
+               [Math.max(b.x_nac_m, 0) + 0.5 * b.D_m[n - 1] + 3, ztop + 1.7 * b.h_s_m], [b.x_rot_m, ztop + 1.7 * b.h_s_m]];
+  g2.beginPath(); nac.forEach(([x, zz], i) => { const [px, py] = R(x, zz); i ? g2.lineTo(px, py) : g2.moveTo(px, py); });
+  g2.closePath(); g2.fillStyle = '#aab7c4'; g2.fill(); g2.strokeStyle = '#2c3e50'; g2.stroke();
+  const [hx, hy] = R(b.x_rot_m, ztop + b.h_s_m);
+  g2.strokeStyle = '#2c3e50'; g2.lineWidth = 2.2 * K;                       // the rotor's stub (edge-on)
+  g2.beginPath(); g2.moveTo(hx, hy - 0.05 * zhub * k); g2.lineTo(hx, hy + 0.05 * zhub * k); g2.stroke();
+  const Tl = 0.32 * W2 * (v.thrust_kN || 0) / (setup.channels.thrust_kN.max || 1);
+  arrow(g2, hx - Tl, hy, hx, hy, '#e67e22', 2.2, '', 1);                  // thrust onto the rotor
+  g2.font = font(8.5 * K); g2.textAlign = 'left';
+  g2.fillStyle = '#e67e22'; g2.fillText('thrust T ' + fmt(v.thrust_kN || 0) + ' kN', 6 * K, yb + 14 * K);
+  g2.fillStyle = '#34495e'; g2.fillText('top deflection ' + fmt(v.tower_defl) + ' m', 6 * K, yb + 27 * K);
+  g2.fillText('base moment ' + fmt(v.M_base) + ' MN\u00b7m', 6 * K, yb + 40 * K);
+  const f = b.f_tower_Hz;
+  g2.fillStyle = '#6b7782'; g2.fillText('f\u2081 ' + fmt(f[0]) + ' Hz (your M), ' + fmt(b.f1_rayleigh_Hz) + ' (L)', 6 * K, yb + 53 * K);
+  // ---- right canvas: M(z) and the utilization on the same height map ----
+  const wm = 0.52 * (W - 3 * pad), wu = W - 3 * pad - wm, x1 = pad, x2 = x1 + wm + pad;
+  const yz = z.map((zz) => Y(zz));
+  const panel = (x0, w, lo, hi, ticks, t1, t2) => {
+    const XP = (val) => x0 + (val - lo) / (hi - lo) * w;
+    g.strokeStyle = '#c8d0d8'; g.lineWidth = 1; g.strokeRect(x0, top, w, yb - top);
+    g.textAlign = 'left'; g.fillStyle = '#34495e'; g.font = font(10 * K); g.fillText(t1, x0, top - 22 * K);
+    g.fillStyle = '#6b7782'; g.font = font(8.5 * K); g.fillText(t2, x0, top - 8 * K);
+    ticks.forEach((val, i) => {
+      g.textAlign = i === 0 ? 'left' : i === ticks.length - 1 ? 'right' : 'center';
+      g.fillText(fmtTick(+val.toPrecision(2)), XP(val), yb + 12 * K);
+    });
+    if (lo < 0 && hi > 0) { g.strokeStyle = '#95a5a6'; g.beginPath(); g.moveTo(XP(0), top); g.lineTo(XP(0), yb); g.stroke(); }
+    return (val) => Math.max(x0, Math.min(x0 + w, XP(val)));
+  };
+  const line = (XP, xs, col) => {
+    g.strokeStyle = col; g.lineWidth = 1.8 * K; g.beginPath();
+    xs.forEach((val, i) => (i ? g.lineTo(XP(val), yz[i]) : g.moveTo(XP(val), yz[i])));
+    g.stroke();
+  };
+  const Ms = b.M_MNm, XM = panel(x1, wm, -0.3 * Ms, Ms, [-0.3 * Ms, 0, Ms], 'bending moment', 'M(z) [MN\u00b7m]');
+  line(XM, p.M, '#8e44ad');
+  const XU = panel(x2, wu, 0, 1.2, [0, 1, 1.2], 'buckling', 'utilization u');
+  g.save(); g.setLineDash([4 * K, 3 * K]); g.strokeStyle = '#c0392b'; g.lineWidth = 1 * K;
+  g.beginPath(); g.moveTo(XU(1), top); g.lineTo(XU(1), yb); g.stroke(); g.restore();
+  line(XU, p.util, '#c0392b');
+  g.font = font(8.5 * K); g.textAlign = 'left'; g.fillStyle = '#6b7782';
+  g.fillText('u = \u03c3 / (\u03c7 f_y / \u03b3_M1), your shell_buckling', x1, yb + 27 * K);
+  g.fillText('largest ' + fmt(v.util) + ' (limit 1)', x1, yb + 40 * K);
+  g.fillText('steps: wall thickness changes can by can', x1, yb + 53 * K);
 }
 
 // ---------------------------------------------------------------------------
