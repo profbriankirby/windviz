@@ -13,7 +13,8 @@ driven by your homework functions -- your controller, your loads, your yaw contr
                     axis and draws the trace as steps; "max" (a fixed top of the scale, exceeded
                     only by the data) and "ref" ({"value", "label"}: a dotted reference line) are
                     optional
-  groups            optional {name: {"label", "members": [keys]}}: LINKED signals of one unit (e.g. the
+  groups            optional {name: {"label", "members": [keys], "names": [short names for the title]}}:
+                    LINKED signals of one unit (e.g. the
                     torques on the rotor): each keeps its own row in the table, under its family,
                     but checking one checks them all and plots them together on one chart
   inputs            [{"key", "label", "unit", "min", "max", "step", "value"}]: settings the page
@@ -187,27 +188,41 @@ def mark_design(channels, lam_star=None, V_tip=None, rpm=None, P_MW=None, Q_MNm=
       lambda 0-1.5 lambda* (dotted: lambda*; lambda exceeds lambda* at the minimum rotor speed);
       torques 0-1.2 the generator limit; brake 0-1.2 its capacity; thrust 0-1.2 its steady peak;
       pitch 0-90 deg; winds 0-U_max; angles 0-360 deg; frequencies 0-1.3 rated."""
-    def scale(key, top, ref=None, label=None):
+    def scale(key, top, ref=None, label=None, place="title", tick=None):
+        """place: where the reference's text goes -- "title" (appended to the chart title, the
+        dotted line left bare) or "above" (just above the line, for a limit data never reach)."""
         if key in channels and top:
             c = dict(channels[key], max=float(top))
             if ref:
-                c["ref"] = {"value": float(ref), "label": label % ref}
+                c["ref"] = {"value": float(ref), "label": label % ref, "place": place}
+            if tick:
+                c["tick"] = float(tick)
             channels[key] = c
-    scale("Cp", 0.6, BETZ, "Betz limit %.3f")
+
+    def nice_fraction(v):
+        """A round tick step that divides v (v/3, v/2, v/4 or v/5 whose mantissa is 1, 2, 2.5 or 5):
+        15 MW -> 5 (ticks 5, 10, 15); 5 MW -> 2.5 (ticks 2.5, 5)."""
+        for k in (3, 2, 4, 5):
+            s = v / k
+            m = s / 10 ** math.floor(math.log10(s))
+            if any(abs(m - q) < 1e-6 for q in (1, 2, 2.5, 5, 10)):
+                return s
+        return None
+    scale("Cp", 0.6, BETZ, "Betz limit %.3f", place="above")
     scale("Ct", 1.2)
     if lam_star:
-        scale("lambda", 1.5 * lam_star, lam_star, "design lambda* = %.2f")
+        scale("lambda", 1.5 * lam_star, lam_star, "design value %.1f")
     if V_tip:
-        scale("tip_speed", 1.2 * V_tip, V_tip, "rated tip speed %.1f m/s")
+        scale("tip_speed", 1.2 * V_tip, V_tip, "rated %.1f m/s")
     if P_MW:
-        scale("power_MW", 1.2 * P_MW, P_MW, "rated %.1f MW")
+        scale("power_MW", 1.2 * P_MW, P_MW, "rated %g MW", tick=nice_fraction(P_MW))
     if rpm:
         scale("rpm", 1.3 * rpm, rpm, "rated %.2f rpm")
         scale("rpm_f", 1.3 * rpm, rpm, "rated %.2f rpm")
         for k, n in (("f_1P", 1), ("f_3P", 3)):
             scale(k, 1.3 * n * rpm / 60.0)
     if Q_MNm:
-        scale("Q_gen", 1.2 * Q_MNm, Q_MNm, "limit %.2f MN m")
+        scale("Q_gen", 1.2 * Q_MNm)
         scale("Q_aero", 1.2 * Q_MNm, Q_MNm, "generator limit %.2f MN m")
     if brake_MNm:
         scale("Q_brake", 1.2 * brake_MNm)
@@ -236,7 +251,7 @@ class ConstantSpeed:
         top = rpm_max or max(2.0 * rpm, 1.0)
         self.inputs = [{"key": "rpm", "label": "rotor speed", "unit": "rpm", "min": 0.0,
                         "max": round(top, 2), "step": 0.05, "value": round(float(rpm), 2)},
-                       {"key": "pitch", "label": "blade pitch", "unit": "deg", "min": -5.0,
+                       {"key": "pitch", "label": "collective blade pitch", "unit": "deg", "min": -5.0,
                         "max": 90.0, "step": 0.5, "value": float(pitch_deg)},
                        {"key": "yaw", "label": "nacelle position (rotor faces)", "unit": "deg",
                         "min": 0.0, "max": 359.0, "step": 1.0, "value": round(self.yaw0, 1)}]
@@ -317,7 +332,7 @@ class SteadyOperation:
             "U": {"label": "wind speed", "sym": "U", "unit": "m/s", "family": kin},
             "rpm": {"label": "rotor speed", "sym": "Omega", "unit": "rpm", "family": op},
             "lambda": {"label": "tip-speed ratio", "sym": "lambda", "unit": "", "family": op},
-            "pitch": {"label": "blade pitch", "sym": "beta", "unit": "deg", "family": op},
+            "pitch": {"label": "collective blade pitch", "sym": "beta", "unit": "deg", "family": op},
             "Cp": {"label": "power coefficient", "sym": "C_P", "unit": "", "family": op},
             "power_MW": {"label": "electrical power", "sym": "P", "unit": "MW", "family": op},
             "region": {"label": "control region (0 parked)", "sym": "", "unit": "", "family": op,
@@ -405,7 +420,7 @@ class SteadyOperation:
              "curves": [{"label": "your schedule (C)", "x": U, "y": curve(S["Omega_rad_s"] * 30 / np.pi)}],
              "note": "minimum speed, then lambda*, then rated"},
             {"key": "pitch", "x": {"label": "wind speed", "sym": "U", "unit": "m/s", "chan": "U"},
-             "y": {"label": "blade pitch", "sym": "beta", "unit": "deg", "chan": "pitch"},
+             "y": {"label": "collective blade pitch", "sym": "beta", "unit": "deg", "chan": "pitch"},
              "curves": [{"label": "your schedule (C)", "x": U, "y": curve(S["pitch_deg"])}],
              "note": "pitch sheds power above rated"}]
         if self.ct is not None:
@@ -509,16 +524,16 @@ class TorqueLoop:
             "Q_gen": {"label": "generator torque (braking)", "sym": "-Q_gen", "unit": "MN m", "family": E},
             "region": {"label": "torque-law region (0 parked)", "sym": "", "unit": "", "family": E,
                        "levels": REGION_LEVELS},
-            "pitch": {"label": "blade pitch (stand-in)", "sym": "beta", "unit": "deg", "family": "C"},
-            "pitch_dem": {"label": "pitch demand (stand-in target)", "sym": "beta_dem", "unit": "deg", "family": "C"},
+            "pitch": {"label": "collective blade pitch (stand-in)", "sym": "beta", "unit": "deg", "family": "C"},
+            "pitch_dem": {"label": "collective pitch demand (stand-in target)", "sym": "beta_dem", "unit": "deg", "family": "C"},
             "thrust_kN": {"label": "rotor thrust", "sym": "T", "unit": "kN", "family": T}}
         if T is None:                          # without your T the thrust uses the package's table
             self.channels["thrust_kN"]["family"] = kin
             self.channels = dict(sorted(self.channels.items(), key=lambda kv: kv[1]["family"] is not None))
         self.groups = {   # linked signals: one chart, one click (module header)
-            "wind": {"label": "wind speed", "members": ["U_mean", "U"]},
-            "torque": {"label": "torques on the rotor (resisting ones shown positive)", "members": ["Q_aero", "Q_gen"]},
-            "pitch": {"label": "blade pitch", "members": ["pitch", "pitch_dem"]}}
+            "wind": {"label": "wind", "members": ["U_mean", "U"], "names": ["mean", "rotor-averaged"]},
+            "torque": {"label": "torques", "members": ["Q_aero", "Q_gen"], "names": ["aerodynamic", "generator"]},
+            "pitch": {"label": "collective pitch", "members": ["pitch", "pitch_dem"], "names": ["actual", "demand"]}}
         Om_r = float(self.params["Omega_rated_rad_s"])        # rated rotor speed of the law (rad/s)
         mark_design(self.channels, lam_star=lam_star_schedule(schedule, self.R), V_tip=Om_r * self.R,
                     rpm=Om_r * 30 / np.pi, P_MW=float(op["rated_power_W"]) / 1e6, Q_MNm=self.Qmax / 1e6,
@@ -788,8 +803,8 @@ class SupervisedTurbine:
             "yaw": {"label": "nacelle position", "sym": "phi_nac", "unit": "deg", "family": kin},
             "power_MW": {"label": "electrical power", "sym": "P", "unit": "MW", "family": H},
             "rpm": {"label": "rotor speed", "sym": "Omega", "unit": "rpm", "family": H},
-            "pitch": {"label": "blade pitch", "sym": "beta", "unit": "deg", "family": H},
-            "pitch_dem": {"label": "pitch demand", "sym": "beta_dem", "unit": "deg", "family": H},
+            "pitch": {"label": "collective blade pitch", "sym": "beta", "unit": "deg", "family": H},
+            "pitch_dem": {"label": "collective pitch demand", "sym": "beta_dem", "unit": "deg", "family": H},
             "Q_gen": {"label": "generator torque (braking)", "sym": "-Q_gen", "unit": "MN m", "family": H},
             "mode": {"label": "supervisor mode (0 parked, 1 starting, 2 running, 3 stopping)", "sym": "", "unit": "",
                      "family": H, "levels": [0, 1, 2, 3]},
@@ -800,11 +815,11 @@ class SupervisedTurbine:
         if T is None:
             self.channels = dict(sorted(self.channels.items(), key=lambda kv: kv[1]["family"] is not None))
         self.groups = {   # linked signals: one chart, one click (module header)
-            "wind": {"label": "wind speed", "members": ["U_mean", "U", "U_nacelle"]},
-            "torque": {"label": "torques on the rotor (resisting ones shown positive)", "members": ["Q_aero", "Q_gen", "Q_brake"]},
-            "pitch": {"label": "blade pitch", "members": ["pitch", "pitch_dem"]},
+            "wind": {"label": "wind", "members": ["U_mean", "U", "U_nacelle"], "names": ["mean", "rotor-averaged", "nacelle"]},
+            "torque": {"label": "torques", "members": ["Q_aero", "Q_gen", "Q_brake"], "names": ["aerodynamic", "generator", "brake"]},
+            "pitch": {"label": "collective pitch", "members": ["pitch", "pitch_dem"], "names": ["actual", "demand"]},
             # one drawn as a line, the other as dots: both stay visible where they overlap
-            "control": {"label": "supervisor mode and torque-law region", "members": ["mode", "region"],
+            "control": {"label": "control", "members": ["mode", "region"], "names": ["supervisor mode", "torque-law region"],
                         "dots": ["region"]}}
         if region_fn is None:
             del self.channels["region"]
@@ -985,7 +1000,7 @@ class SupervisedTurbine:
             for key, lab, sym, unit, chan, y, note in (
                     ("power", "electrical power", "P", "MW", "power_MW", S["P_elec_W"] / 1e6, "dot: now; curve: steady (C)"),
                     ("rpm", "rotor speed", "Omega", "rpm", "rpm", S["Omega_rad_s"] * 30 / np.pi, "steady schedule (C)"),
-                    ("pitch", "blade pitch", "beta", "deg", "pitch", S["pitch_deg"], "steady schedule (C)")):
+                    ("pitch", "collective blade pitch", "beta", "deg", "pitch", S["pitch_deg"], "steady schedule (C)")):
                 specs.append({"key": key, "x": {"label": "rotor-averaged wind", "sym": "U", "unit": "m/s", "chan": "U"},
                               "y": {"label": lab, "sym": sym, "unit": unit, "chan": chan},
                               "curves": [{"label": "your steady schedule (C)", "x": U, "y": curve(y)}], "note": note})

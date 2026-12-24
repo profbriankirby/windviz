@@ -238,9 +238,18 @@ function drawCompass(windFromDeg) {
 // ---------------------------------------------------------------------------
 // 2. Layout: draggable dividers, full screen, resizing
 // ---------------------------------------------------------------------------
+// the view's overlays (section inset, compass, readout) grow with the view: full screen makes them
+// proportionally larger, text included.  K = 1 at the default view height (about 510 px).
+let K = 1;
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   if (w < 2 || h < 2) return;
+  K = Math.max(0.8, Math.min(3.0, h / 510));
+  const ins = $('inset');
+  ins.style.width = Math.round(250 * K) + 'px'; ins.style.height = Math.round(320 * K) + 'px';
+  ins.style.bottom = Math.round(76 * K) + 'px';
+  $('compass').style.width = $('compass').style.height = Math.round(96 * K) + 'px';
+  $('overlay').style.fontSize = (16.2 * K).toFixed(1) + 'px';
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -326,10 +335,14 @@ function buildPowerFlow(sc) {
   const ch = setup.channels.power_MW;
   FLOW.Prated = ch.ref ? ch.ref.value : (ch.max ? ch.max / 1.2 : 1.0);
   const geo = new THREE.SphereGeometry(1, 10, 8);
-  const mat = new THREE.MeshBasicMaterial({ color: 0xf1c40f, depthTest: false, transparent: true, opacity: 0.95 });
+  FLOW.matCable = new THREE.MeshBasicMaterial({ color: 0xf1c40f });   // on the ground: normal depth test
+  // opaque, no depth test or write, rendered after the tower (renderOrder 1) and before the blades
+  // (renderOrder 2, set in buildTurbine): the tower never hides the dots, the blades always do
+  const mat = new THREE.MeshBasicMaterial({ color: 0xf1c40f, depthTest: false, depthWrite: false });
+  FLOW.matTower = mat;
   const n = Math.round(FLOW.length / (3.2 * FLOW.rmax));          // spacing of about 3 radii at rated
   for (let i = 0; i < n; i++) {
-    const m = new THREE.Mesh(geo, mat); m.renderOrder = 10; m.visible = false;
+    const m = new THREE.Mesh(geo, mat); m.renderOrder = 1; m.visible = false;
     scene3.add(m); FLOW.dots.push(m);
   }
 }
@@ -346,6 +359,9 @@ function updatePowerFlow(wallDt, P) {
                               : FLOW.path[1].clone().lerp(FLOW.path[2], (s - FLOW.seg[0]) / FLOW.seg[1]);
     m.position.copy(p);
     m.scale.setScalar(FLOW.rmax * frac);
+    const onCable = s >= FLOW.seg[0];
+    m.material = onCable ? FLOW.matCable : FLOW.matTower;
+    m.renderOrder = onCable ? 0 : 1;
   });
 }
 
@@ -359,14 +375,15 @@ function updatePowerFlow(wallDt, P) {
 function arrow(g, x0, y0, x1, y1, col, wdt, label, side = 1) {
   const L = Math.hypot(x1 - x0, y1 - y0);
   if (L < 2) return;
-  const ux = (x1 - x0) / L, uy = (y1 - y0) / L, hd = Math.min(10, 0.35 * L);
+  const ux = (x1 - x0) / L, uy = (y1 - y0) / L, hd = Math.min(10 * K, 0.35 * L);
+  wdt *= K;
   g.strokeStyle = col; g.fillStyle = col; g.lineWidth = wdt;
   g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1 - ux * hd * 0.6, y1 - uy * hd * 0.6); g.stroke();
   g.beginPath(); g.moveTo(x1, y1); g.lineTo(x1 - ux * hd - uy * hd * 0.45, y1 - uy * hd + ux * hd * 0.45);
   g.lineTo(x1 - ux * hd + uy * hd * 0.45, y1 - uy * hd - ux * hd * 0.45); g.closePath(); g.fill();
   if (label) {
-    g.font = font(10); g.textAlign = 'center';
-    const off = Math.round(14 * FS) + (Math.abs(uy) > 0.7 ? 14 : 0);   // vertical arrows: label clear of the shaft
+    g.font = font(10 * K); g.textAlign = 'center';
+    const off = Math.round((14 * FS + (Math.abs(uy) > 0.7 ? 14 : 0)) * K);   // vertical arrows: label clear of the shaft
     g.fillText(label, (x0 + x1) / 2 - side * uy * off, (y0 + y1) / 2 - side * ux * off + 4);
   }
 }
@@ -381,25 +398,25 @@ function drawInset() {
   const v = last.state.values, beta = last.state.pitch_deg[0];
   const a = v.a || 0, ap = v.a_t || 0, U = v.U || 0, Om = (v.rpm || 0) * Math.PI / 30, r = sec.r_m;
   const ua = U * (1 - a), ut = Om * r * (1 + ap), sw = v.swirl_sec || 0;
-  const kv = 0.34 * W / sec.V_ref_m_s, kf = 0.30 * W / sec.F_ref_kN_m;   // px per m/s, px per kN/m
+  const kv = 0.34 * W / sec.V_ref_m_s, kf = 0.60 * W / sec.F_ref_kN_m;   // px per m/s, px per kN/m (Fn' at the design point: 60 % of the width)
   // Section frame: dx along the blade's motion, dy downwind.  On screen the wind blows LEFT TO
   // RIGHT and the blade moves UP: screen = (ox + dy, oy - dx).
   const ox = 0.36 * W, oy = 0.46 * H;                                     // quarter chord
   const M = (dx, dy) => [ox + dy, oy - dx];
-  g.fillStyle = '#34495e'; g.font = font(11); g.textAlign = 'left';
-  g.fillText('section at 2/3 R, from the tip', 6, 15);
-  g.font = font(10); g.fillStyle = '#6b7782';
-  g.fillText('r = ' + r.toFixed(1) + ' m   wind \u2192   blade \u2191', 6, 29);
-  g.fillText('values: ' + (sec.source || 'momentum, from C_T'), 6, 43);
+  g.fillStyle = '#34495e'; g.font = font(11 * K); g.textAlign = 'left';
+  g.fillText('section at 2/3 R, from the tip', 6 * K, 15 * K);
+  g.font = font(10 * K); g.fillStyle = '#6b7782';
+  g.fillText('r = ' + r.toFixed(1) + ' m   wind \u2192   blade \u2191', 6 * K, 29 * K);
+  g.fillText('values: ' + (sec.source || 'momentum, from C_T'), 6 * K, 43 * K);
   // rotor plane (vertical) and the zero-pitch chord line
   g.save(); g.setLineDash([4, 4]); g.strokeStyle = '#b8c2cc'; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(ox, 36); g.lineTo(ox, H - 46); g.stroke();
+  g.beginPath(); g.moveTo(ox, 50 * K); g.lineTo(ox, H - 46 * K); g.stroke();
   const cp = 0.40 * W;                                                    // chord drawn 40 % of the inset width
   const t0 = sec.twist_deg * DEG;
   const z1 = M(0.25 * cp * Math.cos(t0), -0.25 * cp * Math.sin(t0)), z2 = M(-0.75 * cp * Math.cos(t0), 0.75 * cp * Math.sin(t0));
   g.strokeStyle = '#7f8c8d';
   g.beginPath(); g.moveTo(...z1); g.lineTo(...z2); g.stroke(); g.restore();
-  g.fillStyle = '#7f8c8d'; g.font = font(9); g.textAlign = 'right';
+  g.fillStyle = '#7f8c8d'; g.font = font(9 * K); g.textAlign = 'right';
   g.fillText('pitch 0', z2[0] - 4, z2[1] + 4);
   // the airfoil at twist + pitch: LE -> TE along d = (-cos th, sin th), suction side n = (sin th, cos th)
   const th = (sec.twist_deg + beta) * DEG, ddx = -Math.cos(th), ddy = Math.sin(th), nx = Math.sin(th), ny = Math.cos(th);
@@ -421,18 +438,18 @@ function drawInset() {
   // chord, downstream, to the same scale as U_rel ahead of it.
   const utb = Om * r * (1 + 2 * ap), B1 = M(-utb * kv, ua * kv);
   arrow(g, ...O, ...B1, '#8e44ad', 2, '', 1);
-  g.fillStyle = '#8e44ad'; g.font = font(9); g.textAlign = 'left';
-  g.fillText('behind: +2a\u2032\u03a9r = ' + fmt(sw) + ' m/s', Math.min(B1[0] + 6, W - 150), B1[1] - 2);
+  g.fillStyle = '#8e44ad'; g.font = font(9 * K); g.textAlign = 'left';
+  g.fillText('behind: +2a\u2032\u03a9r = ' + fmt(sw) + ' m/s', Math.min(B1[0] + 6 * K, W - 150 * K), B1[1] - 2 * K);
   // loads per unit span: Fn' along the wind, Ft' along the motion
   arrow(g, ...O, ...M(0, (v.Fn_sec || 0) * kf), '#e67e22', 4, '', 1);
   arrow(g, ...O, ...M((v.Ft_sec || 0) * kf, 0), '#a04000', 4, '', 1);
-  g.font = font(10); g.textAlign = 'left'; g.fillStyle = '#e67e22';
-  g.fillText('Fn\u2032 ' + fmt(v.Fn_sec || 0) + ' kN/m', 6, H - 34);
-  g.fillStyle = '#a04000'; g.fillText('Ft\u2032 ' + fmt(v.Ft_sec || 0) + ' kN/m', 6, H - 20);
+  g.font = font(10 * K); g.textAlign = 'left'; g.fillStyle = '#e67e22';
+  g.fillText('Fn\u2032 ' + fmt(v.Fn_sec || 0) + ' kN/m', 6 * K, H - 34 * K);
+  g.fillStyle = '#a04000'; g.fillText('Ft\u2032 ' + fmt(v.Ft_sec || 0) + ' kN/m', 6 * K, H - 20 * K);
   g.fillStyle = '#34495e';
-  g.fillText('\u03b1 ' + fmt(v.alpha_sec || 0) + '\u00b0  \u03c6 ' + fmt(v.phi_sec || 0) + '\u00b0  \u03b2 ' + fmt(beta) + '\u00b0', 6, H - 6);
+  g.fillText('\u03b1 ' + fmt(v.alpha_sec || 0) + '\u00b0  \u03c6 ' + fmt(v.phi_sec || 0) + '\u00b0  \u03b2 ' + fmt(beta) + '\u00b0', 6 * K, H - 6 * K);
   g.textAlign = 'right'; g.fillStyle = '#6b7782';
-  g.fillText('U\u1d63\u2091\u2097 ' + fmt(v.W_sec || 0) + ' m/s', W - 6, H - 6);
+  g.fillText('U\u1d63\u2091\u2097 ' + fmt(v.W_sec || 0) + ' m/s', W - 6 * K, H - 6 * K);
 }
 
 let psiDraw = 90, lastAnim = performance.now();   // drawn azimuth of blade 1 (deg)
@@ -612,7 +629,9 @@ function fmtTime(t) {                      // 42 s, 12.5 min, 3.2 h
   if (t < 7200) return (t / 60).toFixed(t < 600 ? 1 : 0) + ' min';
   return (t / 3600).toFixed(1) + ' h';
 }
+let TITLE_FS = 12, titleNeed = 12;           // common title size (px before the 1.25 scale)
 function drawCharts() {
+  TITLE_FS = Math.min(12, titleNeed); titleNeed = 12;
   const speed = last ? last.speed : 1;
   const win = parseFloat($('window').value) * speed;
   $('winlabel').textContent = speed > 1 ? 'x ' + speed + ' (speed) = ' + fmtTime(win) + ' shown' : '';
@@ -630,12 +649,13 @@ function drawCharts() {
     const ch = mem.length === 1 ? c0 : {
       label: grp.label, sym: '', unit: c0.unit, levels: allLevels.length ? allLevels : undefined,
       max: Math.max(...mem.map((m) => setup.channels[m].max ?? -Infinity)),
-      refs: mem.map((m) => setup.channels[m].ref).filter((r) => r) };
+      refs: mem.map((m) => setup.channels[m].ref).filter((r) => r), tick: c0.tick };
     if (ch.max === -Infinity) delete ch.max;
     const h = hist[mem[0]] || [];
     const bottom = idx >= firstBottom;
     g.setTransform(s, 0, 0, s, 0, 0);
-    const w = c.width / s, hh = c.height / s, L = 62, B = bottom ? 22 : 6, top = 22;
+    const aboveRef = mem.some((m) => (setup.channels[m].ref || {}).place === 'above');
+    const w = c.width / s, hh = c.height / s, L = 62, B = bottom ? 22 : 6, top = aboveRef ? 36 : 22;
     g.clearRect(0, 0, w, hh);
     const pts = h.filter((p) => p[0] >= t0 && p[1] !== null);
     // other signals drawn on the same chart ("with", e.g. the pitch demand with the pitch)
@@ -672,7 +692,7 @@ function drawCharts() {
       const step = Math.max(1, Math.ceil(levels.length * 12 / Math.max(hh - top - B, 1)));
       levels.forEach((lv, i) => { if (i % step === 0 || i === levels.length - 1) g.fillText(String(lv), L - 4, Y(lv) + 4); });
     } else {                                            // 2-3 round ticks with light grid lines
-      const ystep = niceStep((hi - lo) / 3);
+      const ystep = ch.tick || niceStep((hi - lo) / 3);
       g.strokeStyle = '#eceff2'; g.beginPath();
       for (let yt = Math.ceil(lo / ystep - 1e-9) * ystep; yt <= hi + 1e-9; yt += ystep) {
         g.moveTo(L, Y(yt)); g.lineTo(w - 8, Y(yt));
@@ -687,16 +707,49 @@ function drawCharts() {
       g.fillText(fmtTime(t0), L, hh - 4);
       g.textAlign = 'right'; g.fillText('time ' + fmtTime(tEnd), w - 8, hh - 4); g.textAlign = 'left';
     }
-    g.font = font(12);
-    const title = g.measureText(ch.label + ' [' + ch.unit + ']').width > w - L - 20 ? ch.label.split(' (')[0] : ch.label;
-    drawLabel(g, L + 4, 16, title, ch.sym, ch.unit);
-    for (const ref of (ch.refs || (ch.ref ? [ch.ref] : []))) {     // dotted lines at design values
+    const refs = ch.refs || (ch.ref ? [ch.ref] : []);
+    const inTitle = refs.filter((r) => r.place !== 'above').map((r) => r.label);
+    const avail = w - L - 12;                           // title width available (px)
+    if (mem.length > 1) {                               // linked chart: each member named in its color
+      // "<group>: " then each member's short name in its line color (resisting torques shown positive)
+      const gnames = grp.names || [];
+      const parts = mem.map((m) => {
+        const j = grp.members.indexOf(m);
+        return (gnames[j] || setup.channels[m].label.split(' (')[0]);
+      }).map((s, j) => s + (j < mem.length - 1 ? ',' : ''));
+      const head = grp.label + ': ';
+      const tail0 = (ch.unit ? '[' + ch.unit + ']' : '') + (inTitle.length ? ' (' + inTitle.join('; ') + ')' : '');
+      let fs = 12;
+      for (; fs > 8; fs -= 0.5) { g.font = font(fs); if (g.measureText(head + parts.join(' ') + ' ' + tail0).width <= avail) break; }
+      titleNeed = Math.min(titleNeed, fs); fs = TITLE_FS;
+      g.font = font(fs); g.textAlign = 'left';
+      let xt = L + 4;
+      g.fillStyle = '#34495e'; g.fillText(head, xt, 16); xt += g.measureText(head).width;
+      parts.forEach((txt, j) => {
+        g.fillStyle = LINE_COLORS[j % LINE_COLORS.length]; g.fillText(txt, xt, 16);
+        xt += g.measureText(txt + ' ').width;
+      });
+      g.fillStyle = '#34495e';
+      const tail = (ch.unit ? '[' + ch.unit + ']' : '') + (inTitle.length ? ' (' + inTitle.join('; ') + ')' : '');
+      if (tail) g.fillText(tail, xt, 16);
+    } else {
+      g.font = font(12);
+      let lab = ch.label + (inTitle.length ? ' (' + inTitle.join('; ') + ')' : '');
+      if (g.measureText(lab + ' ' + ch.sym + ' [' + ch.unit + ']').width > avail) lab = ch.label.split(' (')[0] + (inTitle.length ? ' (' + inTitle.join('; ') + ')' : '');
+      let fs = 12;
+      for (; fs > 8; fs -= 0.5) { g.font = font(fs); if (g.measureText(lab + ' ' + ch.sym + ' [' + ch.unit + ']').width <= avail) break; }
+      titleNeed = Math.min(titleNeed, fs);
+      drawLabel(g, L + 4, 16, lab, ch.sym, ch.unit, TITLE_FS);
+    }
+    for (const ref of refs) {                           // dotted lines at design values
       if (ref.value < lo || ref.value > hi) continue;
       const yr = Y(ref.value);
       g.save(); g.strokeStyle = '#7f8c8d'; g.lineWidth = 1.2; g.setLineDash([3, 3]);
       g.beginPath(); g.moveTo(L, yr); g.lineTo(w - 8, yr); g.stroke(); g.restore();
-      g.fillStyle = '#6b7782'; g.font = font(10); g.textAlign = 'right';
-      g.fillText(ref.label, w - 10, yr + Math.round(11 * FS)); g.textAlign = 'left'; g.fillStyle = '#34495e';   // below the line: clear of the title
+      if (ref.place === 'above') {                      // a limit the data never reach: text above it
+        g.fillStyle = '#6b7782'; g.font = font(10); g.textAlign = 'right';
+        g.fillText(ref.label, w - 10, yr - 4); g.textAlign = 'left'; g.fillStyle = '#34495e';
+      }
     }
     // min-max envelope (fast cycles); a point without one (the signal did not change during
     // that frame) closes the band to the line there, so the band never bridges a quiet stretch
@@ -722,17 +775,6 @@ function drawCharts() {
       ep.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))));
       g.stroke();
     });
-    if (mem.length > 1) {                               // legend below the title: each member, colored
-      g.font = font(10); g.textAlign = 'left';
-      let xl = L + 4, yl = top + 12;
-      mem.forEach((m, j) => {                         // wraps to a new line when the chart is narrow
-        const txt = setup.channels[m].label.split(' (')[0], tw = g.measureText(txt).width;
-        if (xl > L + 4 && xl + tw > w - 8) { xl = L + 4; yl += Math.round(11 * FS); }
-        g.fillStyle = LINE_COLORS[j % LINE_COLORS.length]; g.fillText(txt, xl, yl);
-        xl += tw + 12;
-      });
-      g.fillStyle = '#34495e';
-    }
     g.strokeStyle = '#1f5f99'; g.lineWidth = 2; g.beginPath();
     if (levels) {                                       // a discrete state changes in steps
       pts.forEach((p, i) => { if (i) g.lineTo(X(p[0]), Y(pts[i - 1][1])); i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1])); });
@@ -853,6 +895,7 @@ Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').th
     resize();
     buildTurbine(sc);
     buildPowerFlow(sc);
+    T.spin.traverse((o) => { o.renderOrder = 2; });   // the rotor after the energy dots: it covers them
     buildSidebar();
     const v = new URLSearchParams(location.search).get('view');   // e.g. /?view=hub
     if (v) setView(v);
