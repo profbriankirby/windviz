@@ -532,3 +532,69 @@ def test_support_loads_quasi_static():
     assert v["shaft_vm"] == pytest.approx(3 ** 0.5 * 16 * 3e6 / (np.pi * 0.216) / 1e6)
     ts = src.tower_setup()
     assert ts["exaggerate"] == 20.0 and len(ts["z_m"]) == 9 and ts["M_MNm"] > 0
+
+
+# ---------------------------------------------------------------------------
+# Step 07: the Campbell diagram from toy O and P functions (NOT the course's methods)
+# ---------------------------------------------------------------------------
+TOY_O = '''
+def support_modes(**kw):
+    base = 0.30 if kw.get("K6_base") is not None else 0.40       # toy: softer on the foundation
+    return {"f_Hz": [base, base + 0.01], "kind": ["fore-aft", "side-side"],
+            "f_fore_aft_Hz": base, "f_side_side_Hz": base + 0.01, "mass_kg": 1.0}
+
+def soft_stiff_window(f1_Hz, n_min_rpm, n_max_rpm, n_blades, margin):
+    return {"f_1P_Hz": [n_min_rpm / 60, n_max_rpm / 60], "f_NP_Hz": [n_blades * n_min_rpm / 60, n_blades * n_max_rpm / 60],
+            "regime": "toy", "clearance": f1_Hz, "ok": True}
+'''
+TOY_P = '''
+def blade_campbell(r_m, m_kg_m, EI_flap_Nm2, EI_edge_Nm2, r_hub_m, rpm, n_modes):
+    # toy: f^2 = f0^2 + (n/60)^2 for flap, edge constant
+    return {"f_flap_Hz": [[(0.7 ** 2 + (n / 60) ** 2) ** 0.5, 2.0] for n in rpm],
+            "f_edge_Hz": [[1.0, 3.0] for n in rpm]}
+
+CALLS = []
+def coleman(m_q_kg, s_q_kgm, I_b_kgm2, k_q_N_m, J_tilt_kgm2, J_yaw_kgm2, k_tilt_Nm_rad, k_yaw_Nm_rad, Omega_rad_s, psi1_rad):
+    CALLS.append((k_q_N_m, Omega_rad_s))
+    import math
+    f = (k_q_N_m / m_q_kg) ** 0.5 / (2 * math.pi)
+    w = Omega_rad_s / (2 * math.pi)
+    return {"M_B": [], "C_B": [], "K_B": [], "f_Hz": [f - w, f, f + w, 5.0, 6.0]}
+
+def nP_crossings(rpm, f_Hz, harmonics, rpm_min, rpm_max):
+    assert len(f_Hz) == len(rpm)
+    return {"rpm": [10.0], "curve": [len(f_Hz[0]) - 1], "harmonic": [6]}
+'''
+
+
+def test_campbell_from_toy_o_and_p(tmp_path):
+    """homework.campbell runs your O and P functions as documented: the tower lines from the
+    foundation case, the window with your fore-aft frequency, the blade lines over the speed sweep,
+    coleman with k_q scaled by (f1(n)/f1(n_case))^2 so it equals the case's at its speed, and
+    nP_crossings on the rpm x curves table."""
+    from windviz.live import homework
+    pkg = tmp_path / "windpower"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("")
+    (pkg / "support_structure.py").write_text(TOY_O)
+    (pkg / "rotating_blade.py").write_text(TOY_P)
+    c, why = homework.campbell(pkg, "NREL5MW")
+    assert why is None, why
+    labels = [k["label"] for k in c["curves"]]
+    assert labels == ["tower fore-aft", "tower side-side", "1st flap", "1st edge", "2nd flap"]
+    assert c["tower_base"] == "on its foundation" and c["curves"][0]["f"][0] == pytest.approx(0.30)
+    assert c["window"]["clearance"] == pytest.approx(0.30)                     # f1 passed = your fore-aft
+    rpm = np.array(c["rpm"])
+    assert rpm[-1] == pytest.approx(1.15 * c["range_rpm"][1])
+    flap = np.array(c["curves"][2]["f"])
+    assert flap == pytest.approx(np.sqrt(0.49 + (rpm / 60) ** 2))
+    # k_q follows your flap frequency squared, so the toy's sqrt(k_q/m_q) keeps a fixed ratio to it,
+    # and the toy's whirl splits by +/- n/60
+    w = np.array(c["whirl"])
+    ratio = w[:, 1] / flap
+    assert ratio == pytest.approx(ratio[0], rel=1e-9) and (w[:, 2] - w[:, 0]) == pytest.approx(2 * rpm / 60, rel=1e-6)
+    assert c["crossings"] == [{"rpm": 10.0, "curve": 4, "harmonic": 6}]
+    # a package with only O: the tower lines, and a note for the blades
+    (pkg / "rotating_blade.py").unlink()
+    c, why = homework.campbell(pkg, "NREL5MW")
+    assert [k["kind"] for k in c["curves"]] == ["tower", "tower2"] and any("blade_campbell" in n for n in c["notes"])

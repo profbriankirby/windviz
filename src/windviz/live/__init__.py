@@ -20,6 +20,8 @@ Quick use:
 Packages: numpy (and the standard library).
 """
 
+import re
+
 from windviz.live import capabilities, engine, homework, mesh, sources, turbine   # noqa: F401
 
 
@@ -88,6 +90,19 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                 lab = lab.replace("(build-up step 04)", "with your drivetrain and tower loads (build-up step 06)") \
                          .replace("(build-up step 03)", "with your drivetrain and tower loads (build-up step 06)")
             out = (wrapped, out[1], out[2], lab)
+    # step 07: the Campbell diagram (no new source: a fixed diagram the page marks with the
+    # current rotor speed), with the lines your O and P functions allow
+    parts = [k for k, cap in (("tower", "campbell_tower"), ("blades", "campbell_blades")) if cap in caps["on"]]
+    if top >= 7 and parts and out[0].package_path is not None:
+        (log or (lambda s: None))("running your support_modes (O) and blade_campbell, coleman, nP_crossings (P) "
+                                  "over the rotor speeds for the Campbell diagram")
+        cb, why = homework.campbell(out[0].package_path, d["name"], parts)
+        if cb is None:
+            out[2].append(why + ": no Campbell diagram")
+        else:
+            out[0].campbell = cb
+            out[2].extend(n + " in the Campbell diagram" for n in cb["notes"])
+            out = (out[0], out[1], out[2], re.sub(r" ?\(build-up step 0\d\)$", " and the Campbell diagram (build-up step 07)", out[3]))
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
@@ -329,6 +344,7 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
                          if layer(src, sources.BladeLoads) else None),
                 "tower": (dict(src.tower_setup(), z_hub_m=homework.support_hub_height(getattr(src, "turbine_name", None)))
                           if layer(src, sources.SupportLoads) else None),
+                "campbell": getattr(src, "campbell", None),
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)
 

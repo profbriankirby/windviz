@@ -63,6 +63,9 @@ tip-tower clearance, the blades drawn bent, and a running DEL (quasi-static).
 With K, L and M, the loads go down the drivetrain and tower: your bearing moment, main-shaft
 stress and gearbox torques, the tower-top moments, the tower's bending, buckling utilization and
 deflection (the inset's "tower" view), and its frequencies (quasi-static).
+With O (and M) and P (and N), the inset's "Campbell" view plots your tower's and rotating blade's
+frequencies against rotor speed with the rotor orders 1P, 3P, 6P, 9P, the whirl of the rotor on its
+mount and the crossings, and a line follows the current rotor speed (each family adds its lines).
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
 stretch their window with the speed.

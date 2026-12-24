@@ -35,6 +35,13 @@ Functions (each returns (result, None) or (None, why); none of them raises):
                                       blade-and-tower geometry, cap strengths and safety factors
   blade_functions(pkg, struct)        families I, J, N: your flap_moment, tip_deflection,
                                       tip_clearance, fatigue_del and blade_modes, checked once
+  support_structure(turbine)          the published drivetrain and tower (public K, L, M cases)
+  support_functions(pkg, struct)      families K, L, M for step 06 (see its docstring)
+  campbell(pkg, turbine, parts)       families O and P for step 07: the Campbell diagram -- your
+                                      support_modes and soft_stiff_window (tower lines, window),
+                                      blade_campbell over a sweep of rotor speeds (flap and edge
+                                      lines), coleman at each speed (whirl seen from the nacelle),
+                                      nP_crossings of every line with the rotor orders
   controller(pkg, sheet, table)       family H, controller_params(sheet, table) and
                                       controller_step(state, meas, params): your whole controller
                                       (your E, F and G inside), checked on a few steps at rest
@@ -492,3 +499,116 @@ def support_hub_height(turbine):
     who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
     c = _case_inputs("J", "tip_clearance", who) if who else None
     return float(c["z_hub_m"]) if c else None
+
+
+def _case_named(letter, function, *parts):
+    """Inputs of the first visible case of `letter` running `function` whose name contains every
+    string in parts, or None."""
+    from windviz import cases
+    for v in cases.families()[letter]["versions"]:
+        for c in cases.visible(v):
+            name = c.get("name", "")
+            if c["function"] == function and all(s in name for s in parts):
+                return c["inputs"]
+    return None
+
+
+def campbell(pkg, turbine, parts=("tower", "blades")):
+    """Step 07: the Campbell diagram of a published turbine from YOUR O and P functions, run once.
+
+    A Campbell diagram plots each natural frequency against the rotor speed n (rpm) together with the
+    rotor orders hP, the lines f = h n / 60 (Hz) at which the turning rotor can excite a structure:
+    1P from a mass or pitch imbalance, 3P (and 6P, 9P) from each blade passing the tower or sweeping
+    through sheared wind.  A crossing of a frequency line with an hP line inside the operating speed
+    range is a resonance the controller must pass quickly or avoid.
+
+      tower  (family O)  support_modes on the published support structure WITH its foundation
+                         springs (the "on its footing / monopile" case; clamped if none): the first
+                         fore-aft and side-side frequencies (Hz), constant in n.  soft_stiff_window
+                         with f1 = your fore-aft frequency: the 1P and NP bands, the regime
+                         ("soft-stiff" ...) and the clearance to the nearer band.
+      blades (family P)  blade_campbell on the published blade over 0..1.15 n_max: the first two
+                         flap and the first edge frequencies, stiffened by the centrifugal tension
+                         (f^2 = f0^2 + S Omega^2, Southwell) and the edge one softened by spin.
+                         coleman at each speed: the five frequencies of the rotor on its tilting and
+                         yawing mount seen from the nacelle (collective flap, the backward and
+                         forward whirl near f_flap -/+ n/60, tilt and yaw); its blade modal
+                         stiffness k_q scales with your flap frequency, k_q(n) = k_q,case (f1(n) /
+                         f1(n_case))^2, so it equals the visible case's at its speed.
+                         nP_crossings of every line with 1P, 3P, 6P, 9P inside the operating range.
+    Only the published turbines' visible cases are read (no answers).
+    Returns (dict, None) or (None, why); the dict lists what it could compute and why not the rest."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "the Campbell diagram needs a published turbine"
+        out = {"curves": [], "whirl": None, "crossings": [], "window": None, "notes": [],
+               "harmonics": [1, 3, 6, 9]}
+        nPc = _case_named("P", "nP_crossings", who)
+        ssw = _case_named("O", "soft_stiff_window", who)
+        rng = nPc or ssw
+        if rng is None:
+            return None, "the visible cases of O and P lack the %s's speed range" % who
+        n_min = float(rng.get("rpm_min", rng.get("n_min_rpm")))
+        n_max = float(rng.get("rpm_max", rng.get("n_max_rpm")))
+        rpm = np.linspace(0.02 * n_max, 1.15 * n_max, 47)                # rotor speeds of the sweep (rpm)
+        out.update(rpm=rpm.tolist(), range_rpm=[n_min, n_max])
+        # ---- tower (O) ----
+        if "tower" in parts:
+            O = _module(pkg, "O")
+            sm = _case_named("O", "support_modes", who, "on its") or _case_named("O", "support_modes", who)
+            if O is None or not callable(getattr(O, "support_modes", None)) or sm is None:
+                out["notes"].append("no support_modes (family O): no tower lines")
+            else:
+                r = O.support_modes(**sm)
+                fa, ss = float(np.ravel(r["f_fore_aft_Hz"])[0]), float(np.ravel(r["f_side_side_Hz"])[0])
+                base = "on its foundation" if sm.get("K6_base") is not None else "base clamped"
+                out["curves"] += [{"label": "tower fore-aft", "kind": "tower", "f": [fa] * rpm.size},
+                                  {"label": "tower side-side", "kind": "tower2", "f": [ss] * rpm.size}]
+                out["tower_base"] = base
+                if callable(getattr(O, "soft_stiff_window", None)) and ssw is not None:
+                    w = O.soft_stiff_window(**dict(ssw, f1_Hz=fa))
+                    out["window"] = {"f_1P_Hz": [float(x) for x in np.ravel(w["f_1P_Hz"])],
+                                     "f_NP_Hz": [float(x) for x in np.ravel(w["f_NP_Hz"])],
+                                     "regime": str(w["regime"]), "clearance": float(np.ravel(w["clearance"])[0]),
+                                     "ok": bool(np.ravel(w["ok"])[0]), "margin": float(ssw["margin"])}
+                else:
+                    out["notes"].append("no soft_stiff_window (family O): no window verdict")
+        # ---- blades (P) ----
+        if "blades" in parts:
+            P = _module(pkg, "P")
+            bc = _case_named("P", "blade_campbell", who, "speed range")
+            if P is None or not callable(getattr(P, "blade_campbell", None)) or bc is None:
+                out["notes"].append("no blade_campbell (family P): no blade lines")
+            else:
+                r = P.blade_campbell(**dict(bc, rpm=rpm.tolist(), n_modes=2))
+                ff, fe = np.asarray(r["f_flap_Hz"], float), np.asarray(r["f_edge_Hz"], float)
+                out["curves"] += [{"label": "1st flap", "kind": "flap", "f": ff[:, 0].tolist()},
+                                  {"label": "1st edge", "kind": "edge", "f": fe[:, 0].tolist()},
+                                  {"label": "2nd flap", "kind": "flap2", "f": ff[:, 1].tolist()}]
+                cm = _case_named("P", "coleman", who, "tower top")
+                if callable(getattr(P, "coleman", None)) and cm is not None:
+                    n_case = float(cm["Omega_rad_s"]) * 30.0 / np.pi
+                    f1c = float(np.interp(n_case, rpm, ff[:, 0]))
+                    wh = []
+                    for n, f1 in zip(rpm, ff[:, 0]):
+                        kq = float(cm["k_q_N_m"]) * (f1 / f1c) ** 2              # N/m
+                        res = P.coleman(**dict(cm, k_q_N_m=kq, Omega_rad_s=float(n) * np.pi / 30.0))
+                        wh.append(sorted(float(x) for x in np.ravel(res["f_Hz"])))
+                    out["whirl"] = wh
+                else:
+                    out["notes"].append("no coleman (family P): no whirl lines")
+                if callable(getattr(P, "nP_crossings", None)):
+                    F = np.array([c["f"] for c in out["curves"]]).T              # rpm x curves
+                    x = P.nP_crossings(rpm=rpm.tolist(), f_Hz=F.tolist(), harmonics=out["harmonics"],
+                                       rpm_min=n_min, rpm_max=n_max)
+                    out["crossings"] = [{"rpm": float(a), "curve": int(c), "harmonic": int(h)}
+                                        for a, c, h in zip(np.ravel(x["rpm"]), np.ravel(x["curve"]), np.ravel(x["harmonic"]))]
+                else:
+                    out["notes"].append("no nP_crossings (family P): crossings not marked")
+        if not out["curves"]:
+            return None, "; ".join(out["notes"]) or "nothing to draw"
+        return out, None
+    except Exception as e:
+        return None, "could not run your Campbell functions (%s: %s)" % (type(e).__name__, e)
+

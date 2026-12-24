@@ -397,9 +397,10 @@ function sizeInset() {
   // aerodynamics: one inset at the lower right.  Bending: the blade at the LOWER LEFT (#inset2) and
   // the narrow stress and shear panels at the LOWER RIGHT (#inset), both the same height so their
   // height axes line up, clear of the turbine in the middle.  The selector sits under the right one.
-  const ins = $('inset'), ins2 = $('inset2'), bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower)));
+  const ins = $('inset'), ins2 = $('inset2');
+  const bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower) || (insetMode === 'campbell' && setup.campbell)));
   // height: at most 330 px, and short enough to stay below the readout at the top left
-  const up = 104, w = 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
+  const up = 104, w = (bend && insetMode === 'campbell') ? 300 : 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
   ins.style.width = Math.round(w * K) + 'px'; ins.style.height = Math.round(h * K) + 'px';
   ins.style.bottom = Math.round(up * K) + 'px';
   ins2.style.width = Math.round(175 * K) + 'px'; ins2.style.height = Math.round(h * K) + 'px';
@@ -410,8 +411,10 @@ function sizeInset() {
   sel.style.fontSize = (13 * K).toFixed(1) + 'px';
   ins.title = !bend ? 'the blade section at 2/3 R, seen from the tip: velocities and forces'
             : insetMode === 'tower' ? 'the tower: bending moment and buckling utilization along its height'
+            : insetMode === 'campbell' ? 'the Campbell diagram: natural frequencies against rotor speed, the rotor orders and their crossings'
             : 'blade 1: spar-cap stress of the downwind face and shear force along the span';
   ins2.title = insetMode === 'tower' ? 'the tower and the rotor-nacelle assembly from the side, deflection exaggerated'
+             : insetMode === 'campbell' ? 'each natural frequency at the current rotor speed and its distance to the nearest rotor order'
              : 'blade 1 pointing down, seen from the side: loads, bent shape, clearance';
 }
 document.querySelectorAll('#insetsel button').forEach((bt) => {
@@ -419,8 +422,9 @@ document.querySelectorAll('#insetsel button').forEach((bt) => {
 });
 function drawInset() {
   // the views on offer: aerodynamics (with the section), bending (step 05), tower (step 06)
-  const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower) };
-  const sel = $('insetsel'), offer = (have.bend || have.tower) && have.aero;
+  const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower),
+                 campbell: !!(setup && setup.campbell) };
+  const sel = $('insetsel'), offer = Object.values(have).filter(Boolean).length >= 2;
   sel.hidden = !offer || !last;
   const mode = have[insetMode] ? insetMode : 'aero';
   sel.querySelectorAll('button').forEach((bt) => {
@@ -428,10 +432,11 @@ function drawInset() {
     bt.classList.toggle('on', bt.dataset.inset === mode);
     bt.style.fontSize = 'inherit';
   });
-  const two = (mode === 'bend' && last && last.state.bend) ? 'bend' : (mode === 'tower' && last && last.state.tower) ? 'tower' : '';
+  const two = (mode === 'bend' && last && last.state.bend) ? 'bend' : (mode === 'tower' && last && last.state.tower) ? 'tower'
+            : (mode === 'campbell' && last) ? 'campbell' : '';
   if (two) {
     if ($('inset').dataset.bend !== two) { $('inset').dataset.bend = two; sizeInset(); }
-    return two === 'bend' ? drawBend() : drawTower();
+    return two === 'bend' ? drawBend() : two === 'tower' ? drawTower() : drawCampbell();
   }
   if ($('inset').dataset.bend) { delete $('inset').dataset.bend; sizeInset(); }
   $('inset2').hidden = true;
@@ -713,6 +718,130 @@ function drawTower() {
   g.fillText('u = \u03c3 / (\u03c7 f_y / \u03b3_M1), your shell_buckling', x1, yb + 27 * K);
   g.fillText('largest ' + fmt(v.util) + ' (limit 1)', x1, yb + 40 * K);
   g.fillText('steps: wall thickness changes can by can', x1, yb + 53 * K);
+}
+
+// ---------------------------------------------------------------------------
+// The Campbell diagram (step 07): every natural frequency your O and P functions give (setup.campbell,
+// computed once at start-up) against the rotor speed n, with the rotor orders hP (f = h n / 60: 1P
+// from an imbalance, 3P, 6P, 9P from each blade passing the tower or sweeping through sheared
+// wind), the operating speed range shaded, the crossings your nP_crossings found inside it, the
+// whirl of the rotor on its mount (your coleman, seen from the nacelle) as dots, and a line at the
+// current rotor speed that moves as the turbine runs.  Left canvas: each frequency at the current
+// speed and its distance to the nearest rotor order, (f - h n/60) / (h n/60), and the soft-stiff
+// verdict of your soft_stiff_window.
+// ---------------------------------------------------------------------------
+const CAMPBELL_STYLE = {
+  tower: ['#2c3e50', []], tower2: ['#2c3e50', [5, 3]], flap: ['#2471a3', []], flap2: ['#2471a3', [5, 3]], edge: ['#27ae60', []],
+};
+function drawCampbell() {
+  const c = setup.campbell, v = last.state.values, n = Math.max(0, v.rpm || 0);
+  const prep = (cv) => {
+    cv.hidden = false;
+    const s = devicePixelRatio, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * s) || cv.height !== Math.round(H * s)) { cv.width = Math.round(W * s); cv.height = Math.round(H * s); }
+    const g = cv.getContext('2d');
+    g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
+    return [g, W, H];
+  };
+  const [g2, W2] = prep($('inset2')), [g, W, H] = prep($('inset'));
+  const rpm = c.rpm, nlo = c.range_rpm[0], nhi = c.range_rpm[1], xhi = rpm[rpm.length - 1];
+  const at = (f, x) => {                       // linear interpolation of a curve at speed x
+    if (x <= rpm[0]) return f[0];
+    for (let i = 1; i < rpm.length; i++) if (x <= rpm[i]) return f[i - 1] + (f[i] - f[i - 1]) * (x - rpm[i - 1]) / (rpm[i] - rpm[i - 1]);
+    return f[f.length - 1];
+  };
+  // the frequency scale: the first flap, first edge and tower lines with room above (the second
+  // flap mode is drawn only if it fits)
+  let top = 0;
+  c.curves.forEach((cu) => { if (cu.kind !== 'flap2') top = Math.max(top, ...cu.f); });
+  const fstep = niceStep(1.25 * top / 5), fmax = Math.ceil(1.25 * top / fstep) * fstep;
+  const L = 42 * K, R = W - 10 * K, T = 52 * K, B = H - 34 * K;
+  const X = (x) => L + x / xhi * (R - L), Y = (f) => B - Math.min(f, fmax) / fmax * (B - T);
+  g.fillStyle = '#34495e'; g.font = font(11 * K); g.textAlign = 'left';
+  g.fillText('Campbell diagram', 6 * K, 15 * K);
+  let lx = 6 * K;                               // the legend: words in their lines' colors
+  g.font = font(9 * K);
+  [['tower', '#2c3e50'], ['flap', '#2471a3'], ['edge', '#27ae60'], ['whirl (dots)', '#8e44ad'], ['crossings', '#c0392b']].forEach(([w, col]) => {
+    if ((w === 'whirl (dots)' && !c.whirl) || (w === 'crossings' && !c.crossings.length)) return;
+    if ((w === 'tower' && !c.curves.some((k) => k.kind.startsWith('tower'))) || ((w === 'flap' || w === 'edge') && !c.curves.some((k) => k.kind.startsWith(w)))) return;
+    g.fillStyle = col; g.fillText(w, lx, 30 * K); lx += g.measureText(w).width + 8 * K;
+  });
+  // operating range, grid and axes
+  g.fillStyle = 'rgba(52,73,94,0.07)'; g.fillRect(X(nlo), T, X(nhi) - X(nlo), B - T);
+  g.strokeStyle = '#e3e8ec'; g.lineWidth = 1;
+  for (let f = fstep; f < fmax + 1e-9; f += fstep) { g.beginPath(); g.moveTo(L, Y(f)); g.lineTo(R, Y(f)); g.stroke(); }
+  g.strokeStyle = '#95a5a6'; g.strokeRect(L, T, R - L, B - T);
+  g.fillStyle = '#6b7782'; g.font = font(8.5 * K); g.textAlign = 'right';
+  for (let f = 0; f < fmax + 1e-9; f += fstep) g.fillText(fmtTick(+f.toPrecision(3)), L - 3 * K, Y(f) + 3 * K);
+  const xstep = niceStep(xhi / 5);
+  g.textAlign = 'center';
+  for (let x = 0; x <= xhi + 1e-9; x += xstep) g.fillText(fmtTick(+x.toPrecision(3)), X(x), B + 11 * K);
+  g.fillText('operating range', X(0.5 * (nlo + nhi)), T - 3 * K);
+  g.fillStyle = '#34495e'; g.font = font(9.5 * K);
+  g.fillText('rotor speed n [rpm]', 0.5 * (L + R), H - 6 * K);
+  g.save(); g.translate(11 * K, 0.5 * (T + B)); g.rotate(-Math.PI / 2); g.fillText('frequency f [Hz]', 0, 0); g.restore();
+  g.save(); g.beginPath(); g.rect(L, T, R - L, B - T); g.clip();
+  // the rotor orders f = h n / 60
+  g.strokeStyle = '#b8c2cc'; g.lineWidth = 1; g.fillStyle = '#7f8c8d'; g.font = font(8.5 * K); g.textAlign = 'left';
+  c.harmonics.forEach((h) => {
+    const xe = Math.min(xhi, 60 * fmax / h);
+    g.beginPath(); g.moveTo(X(0), Y(0)); g.lineTo(X(xe), Y(h * xe / 60)); g.stroke();
+    const lab = h + 'P';
+    if (xe < xhi) g.fillText(lab, Math.min(X(xe) + 2 * K, R - 16 * K), T + 10 * K); else g.fillText(lab, R - 16 * K, Y(h * xe / 60) - 3 * K);
+  });
+  // whirl (Coleman): dots
+  if (c.whirl) {
+    g.fillStyle = '#8e44ad';
+    c.whirl.forEach((fs, i) => fs.forEach((f) => { if (f <= fmax) { g.beginPath(); g.arc(X(rpm[i]), Y(f), 1.6 * K, 0, 2 * Math.PI); g.fill(); } }));
+  }
+  // the frequency lines
+  c.curves.forEach((cu) => {
+    const [col, dash] = CAMPBELL_STYLE[cu.kind] || ['#34495e', []];
+    if (Math.min(...cu.f) > fmax) return;
+    g.setLineDash(dash.map((d) => d * K)); g.strokeStyle = col; g.lineWidth = 1.8 * K;
+    g.beginPath(); cu.f.forEach((f, i) => (i ? g.lineTo(X(rpm[i]), Y(f)) : g.moveTo(X(rpm[i]), Y(f)))); g.stroke();
+  });
+  g.setLineDash([]);
+  // crossings inside the range
+  g.strokeStyle = '#c0392b'; g.lineWidth = 1.6 * K;
+  c.crossings.forEach((x) => {
+    const f = at(c.curves[x.curve].f, x.rpm);
+    if (f <= fmax) { g.beginPath(); g.arc(X(x.rpm), Y(f), 4 * K, 0, 2 * Math.PI); g.stroke(); }
+  });
+  // the current rotor speed
+  g.strokeStyle = '#e67e22'; g.lineWidth = 2 * K;
+  g.beginPath(); g.moveTo(X(Math.min(n, xhi)), T); g.lineTo(X(Math.min(n, xhi)), B); g.stroke();
+  g.restore();
+  g.fillStyle = '#e67e22'; g.font = font(9 * K); g.textAlign = n > 0.6 * xhi ? 'right' : 'left';
+  g.fillText('now ' + fmt(n) + ' rpm', X(Math.min(n, xhi)) + (n > 0.6 * xhi ? -3 : 3) * K, B - 4 * K);
+  // ---- left canvas: the frequencies at the current speed ----
+  const rows = [['at the current rotor speed', '#34495e', 10.5], ['n = ' + fmt(n) + ' rpm, 1P = ' + fmt(n / 60) + ' Hz', '#6b7782', 8.5]];
+  const near = (f) => {                         // nearest rotor order and the distance to it
+    if (n <= 0.01) return '';
+    let best = null;
+    c.harmonics.forEach((h) => { const e = h * n / 60, d = (f - e) / e; if (best === null || Math.abs(d) < Math.abs(best[1])) best = [h, d]; });
+    return '  ' + best[0] + 'P ' + (best[1] >= 0 ? '+' : '\u2212') + Math.abs(100 * best[1]).toFixed(0) + '%';
+  };
+  c.curves.forEach((cu) => {
+    const f = at(cu.f, Math.min(n, xhi));
+    rows.push([cu.label + ' ' + f.toFixed(3) + ' Hz' + near(f), (CAMPBELL_STYLE[cu.kind] || ['#34495e'])[0], 8]);
+  });
+  if (c.whirl) {
+    const i = rpm.reduce((b, x, k) => (Math.abs(x - n) < Math.abs(rpm[b] - n) ? k : b), 0), w = c.whirl[i];
+    rows.push(['whirl ' + w.slice(0, 3).map((f) => f.toFixed(2)).join(', ') + ' Hz', '#8e44ad', 8.5]);
+  }
+  rows.push(['', '#000', 6]);
+  if (c.window) {
+    const w = c.window;
+    rows.push(['tower: ' + w.regime + (c.tower_base ? ' (' + c.tower_base + ')' : ''), '#2c3e50', 8.5]);
+    rows.push(['clearance ' + (100 * w.clearance).toFixed(0) + ' % (needs ' + (100 * w.margin).toFixed(0) + ' %)', w.ok ? '#27ae60' : '#c0392b', 8.5]);
+  }
+  if (c.crossings.length) {
+    rows.push(['crossings in the range:', '#c0392b', 8.5]);
+    c.crossings.forEach((x) => rows.push(['  ' + c.curves[x.curve].label + ' \u00d7 ' + x.harmonic + 'P at ' + x.rpm.toFixed(1) + ' rpm', '#c0392b', 8.5]));
+  }
+  let y = 14 * K;
+  rows.forEach(([txt, col, fs]) => { g2.fillStyle = col; g2.font = font(fs * K); g2.textAlign = 'left'; g2.fillText(txt, 6 * K, y); y += (fs + 4.5) * K; });
 }
 
 // ---------------------------------------------------------------------------

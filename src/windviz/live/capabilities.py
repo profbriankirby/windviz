@@ -24,7 +24,13 @@ CAPABILITIES = [
                     "the blades drawn bent, tip-tower clearance, a running DEL, the blade's frequencies", ["T", "I", "J", "N"], True),
     ("support_loads", "drivetrain and tower loads, quasi-static: your bearing moment, main-shaft stress, gearbox torques, "
                       "tower-top moments, the tower's bending, buckling utilization and deflection, its frequencies", ["K", "L", "M"], True),
-    ("dynamics", "tower and blade vibration in time, Campbell crossings, imbalance", ["M", "N", "O", "P", "Q"], False),
+    ("campbell_tower", "the Campbell diagram's tower lines: your support structure's fore-aft and side-side "
+                       "frequencies with its foundation, and the soft-stiff window", ["M", "O"], True),
+    ("campbell_blades", "the Campbell diagram's blade lines: your rotating blade's flap and edge frequencies against "
+                        "rotor speed, the whirl of the rotor on its mount (Coleman), the crossings with 1P, 3P, 6P, 9P",
+     ["N", "P"], True),
+    ("dynamics", "the turbine vibrating: tower and blade modes in time (your Newmark), imbalance (ice/snow), "
+                 "pitch error, rotational load variation", ["M", "N", "O", "P", "Q"], False),
     ("tower_damping", "active tower damping on and off", ["R"], False),
     ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),
     ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),
