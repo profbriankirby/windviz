@@ -191,6 +191,9 @@ def test_steady_source_from_a_c_function(tmp_path):
     src, xy, notes, label = live.make_source(d, sc, _caps_with_steady(), str(pkg), U=8.0)
     assert isinstance(src, sources.SteadyOperation), notes
     assert {s["key"] for s in xy} >= {"power", "rpm", "pitch"}
+    assert src.channels["region"]["levels"] == sources.REGION_LEVELS
+    # the toy schedule's lambda = 7 with the case's R; the view uses the rotor-plane radius (precone)
+    assert src.channels["lambda"]["ref"]["value"] == pytest.approx(7.0, rel=2e-3)
     p2 = src.point(1.0)
     assert p2["region"] == 0 and p2["Omega_rad_s"] == 0 and p2["P_elec_W"] == 0
     p8 = src.point(8.0)
@@ -262,7 +265,7 @@ def generator_torque(Omega_f_rad_s, pitch_deg, params):
 # a toy sheet and table (not real data): C_Q falls from 0.08 at lambda 2 to 0 at lambda 12
 TOY_SHEET = {"drivetrain": {"J_kg_m2": 4.0e7}, "air": {"rho_kg_m3": 1.225},
              "operation": {"generator_efficiency": 0.95, "feather_deg": 90.0, "cut_in_m_s": 3.0,
-                           "cut_out_m_s": 25.0, "pitch_min_deg": 0.0},
+                           "cut_out_m_s": 25.0, "pitch_min_deg": 0.0, "rated_power_W": 5.0e6},
              "pitch_control": {"rate_max_deg_s": 8.0},
              "torque_law": {"k_Nms2": 2.0e6, "Q_max_Nm": 5.0e6, "Omega_rated_rad_s": 1.25}}
 TOY_TABLE = {"lambda": [2.0, 7.0, 12.0], "pitch_deg": [0.0, 10.0],
@@ -289,6 +292,7 @@ def test_torque_loop_balances_torques_and_parks(tmp_path):
     caps["on"] = caps["on"] + ["torque_control"]
     src, xy, notes, label = live.make_source(d, sc, caps, str(pkg), U=8.0)
     assert isinstance(src, sources.TorqueLoop), notes
+    assert src.channels["region"]["levels"] == sources.REGION_LEVELS
     assert {s["key"] for s in xy} >= {"torque", "power", "rpm"}
     json.dumps(xy)
     src.set("turb", 0.0)                               # steady wind: a clean equilibrium
@@ -321,3 +325,67 @@ def test_turbulence_bank_is_normalized_and_loops():
         steps = np.abs(np.diff(f))
         assert abs(f.mean()) < 0.3 and 0.2 < f.std() < 1.2       # rotor-averaged: below sigma_1
         assert abs(f[-1] - f[0]) < 5 * steps.mean()               # the seam is like any other step
+
+
+# ---------------------------------------------------------------------------
+# 6. Step 04: a family-H controller in the course plant (decision 9g)
+# ---------------------------------------------------------------------------
+# A TOY controller (not the course's): brake on and feathered below 3 m/s; otherwise brake off,
+# fine pitch and Q_gen = -k Omega^2.  It reports the supervisor mode as a string.
+TOY_H = '''
+def controller_params(sheet, table):
+    return {"k": sheet["torque_law"]["k_Nms2"], "feather": sheet["operation"]["feather_deg"]}
+def controller_step(state, meas, params):
+    if meas["U_m_s"] < 3.0:
+        return {"Q_gen_Nm": 0.0, "pitch_dem_deg": params["feather"], "brake_on": True, "mode": "parked"}, state
+    return {"Q_gen_Nm": -params["k"] * meas["Omega_rad_s"] ** 2, "pitch_dem_deg": 0.0, "brake_on": False,
+            "mode": "running"}, state
+'''
+TOY_SHEET_H = dict(TOY_SHEET,
+                   drivetrain={"J_kg_m2": 4.0e7, "brake_torque_Nm": 3.0e6, "brake_deploy_s": 0.6},
+                   operation=dict(TOY_SHEET["operation"], pitch_max_deg=90.0, rotor_speed_ref_rad_s=1.25),
+                   supervisor={"U_cut_out_m_s": 25.0})
+
+
+def _package_h(tmp_path, h_code):
+    pkg = _package_e(tmp_path, TOY_E)
+    (pkg / "controller.py").write_text(h_code)
+    (pkg / "data" / "turbines" / "NREL5MW.json").write_text(json.dumps(TOY_SHEET_H))
+    return pkg
+
+
+def test_supervised_turbine_starts_runs_and_brakes(tmp_path):
+    """From parked and feathered with the brake on: the pitch comes in at the actuator's rate limit,
+    the rotor spins up to where Q_aero + Q_gen = 0 and the mode reads 'running'; in calm wind the
+    controller brakes and the brake (Coulomb) holds the rotor at zero speed.  A controller that
+    raises at rest falls back to an earlier step with a note."""
+    pkg = _package_h(tmp_path, TOY_H)
+    d, sc, _, _ = live.build("NREL5MW")
+    caps = dict(_caps_with_steady())
+    caps["on"] = caps["on"] + ["torque_control", "start_stop"]
+    caps["passed"] = ["C", "E", "F", "G", "H"]
+    src, xy, notes, label = live.make_source(d, sc, caps, str(pkg), U=8.0)
+    assert isinstance(src, sources.SupervisedTurbine), notes
+    json.dumps(xy)
+    assert src.channels["mode"]["levels"] == [0, 1, 2, 3]         # discrete: fixed scale on the page
+    lam = src.channels["lambda"]                                  # design scale: 1.2 x lambda*, dotted line
+    assert lam["ref"]["value"] == pytest.approx(7.0, rel=0.3) and lam["max"] == pytest.approx(1.5 * lam["ref"]["value"])
+    assert src.channels["tip_speed"]["ref"]["value"] == pytest.approx(1.25 * sc["R_m"])
+    assert src.channels["brake_on"]["levels"] == [0, 1]
+    src.set("turb", 0.0)
+    v = src.step()["values"]
+    assert v["pitch"] == pytest.approx(90.0 - 8.0 * src.dt_s)          # rate-limited from feather
+    for _ in range(int(400.0 / src.dt_s)):
+        v = src.step()["values"]
+    assert v["mode"] == 2 and v["brake_on"] == 0 and v["pitch"] == 0.0
+    Om = v["rpm"] * np.pi / 30.0
+    assert abs(src.q_aero(8.0, Om, 0.0) - 2.0e6 * Om ** 2) < 1e-3 * 2.0e6 * Om ** 2
+    src.set("U_mean", 1.0)                             # calm: the mean glides down at 0.2 m/s per s
+    for _ in range(int(200.0 / src.dt_s)):
+        v = src.step()["values"]
+    assert v["mode"] == 0 and v["brake_on"] == 1 and v["rpm"] == 0.0
+    (tmp_path / "b").mkdir()
+    bad = _package_h(tmp_path / "b", "def controller_params(s, t):\n    return {}\n"
+                                    "def controller_step(state, meas, params):\n    raise ValueError('not yet')\n")
+    src2, _, notes2, _ = live.make_source(d, sc, caps, str(bad), U=8.0)
+    assert not isinstance(src2, sources.SupervisedTurbine) and any("not yet" in n for n in notes2)

@@ -58,8 +58,24 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
 
 
 def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
+    """make_source_ (below), remembering your package and families on the source (for serve's
+    section inset, which uses your BEM when family T passes)."""
+    out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, step)
+    try:
+        from windviz import student
+        out[0].package_path = student.find(package)
+    except Exception:
+        out[0].package_path = None
+    out[0].passed = list(caps.get("passed", []))
+    out[0].turbine_name = d["name"]
+    return out
+
+
+def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
     """The richest source your unlocked capabilities allow (up to build-up step `step`; None: all),
     never failing:
+      start_stop (E, F, G, H) on a published turbine  -> sources.SupervisedTurbine: your whole
+                                                         controller (H) in the course plant (step 04)
       torque_control (C and E) on a published turbine -> sources.TorqueLoop: your torque_step
                                                          flying the rotor in turbulence (step 03)
       steady_point (family C) on a published turbine  -> sources.SteadyOperation, with your C_T and
@@ -71,6 +87,18 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
     notes = []
     R, B = sc["R_m"], d["B"]
     top = 99 if step is None else int(step)
+    if "start_stop" in caps["on"] and top >= 4 and d["name"] in homework.TURBINES:
+        pkg = None
+        try:
+            from windviz import student
+            pkg = student.find(package)
+        except Exception:
+            pass
+        if pkg is not None:
+            res, why = _supervised(pkg, d, R, B, caps, U, yaw_deg, say)
+            if res is not None:
+                return res + (notes, "your whole controller: start, run, stop (build-up step 04)")
+            notes.append(why + ": showing an earlier step instead")
     if "steady_point" in caps["on"] and top >= 2:
         pkg = None
         try:
@@ -139,22 +167,98 @@ def _torque_loop(pkg, d, R, B, S, table, ct, U, yaw_deg, say):
     return (src, src.xy((Om, gen[0]) if gen is not None else None)), None
 
 
+def _schedule(pkg, d, say):
+    """Your C schedule on step 02's wind grid (0.2 m/s steps plus both sides of cut-in and
+    cut-out), or (None, why)."""
+    import numpy as np
+    say("running your operating_points (family C) on the %s from 0 to 30 m/s" % d["name"])
+    S, why = homework.steady_schedule(pkg, d["name"], [0.0])
+    if S is None:
+        return None, why
+    tb = S["turbine"]
+    cut = [tb["cut_in_m_s"], tb["cut_out_m_s"]]
+    Ug = np.unique(np.concatenate([np.arange(0.0, 30.0001, 0.2), [c + e for c in cut for e in (-1e-6, 0.0, 1e-6)]]))
+    return homework.steady_schedule(pkg, d["name"], Ug)
+
+
+def _region_fn(pkg, sheet):
+    """f(Omega, beta) -> your torque law's region (family E generator_torque) at that speed and pitch."""
+    mod = homework._module(pkg, "E")
+    law = dict(sheet["torque_law"])
+
+    def region(Om, beta):
+        return float(mod.generator_torque([float(Om)], [float(beta)], law)["region"][0])
+    return region
+
+
+def _supervised(pkg, d, R, B, caps, U, yaw_deg, say):
+    """Step 04's source, or (None, why): your controller (H) on the package's turbine sheet and
+    table, in the turbulent winds of the visible capstone cases.  Your C schedule, T tables and E
+    torque law, when they pass, only add chart curves and the thrust."""
+    import numpy as np
+    sheet, why = homework.turbine_sheet(pkg, d["name"])
+    if sheet is None:
+        return None, why
+    raw, why = homework.raw_table(pkg, d["name"])
+    if raw is None:
+        return None, why
+    table, why = homework.given_cp_table(pkg, d["name"])
+    say("starting your controller (family H: controller_params, then controller_step at rest)")
+    ctl, why = homework.controller(pkg, sheet, raw)
+    if ctl is None:
+        return None, why
+    bank, why = homework.turbulence_bank(d["name"])
+    if bank is None:
+        say(why)
+    S = None
+    if "steady_point" in caps["on"]:
+        S, why = _schedule(pkg, d, say)
+        if S is None:
+            say(why)
+    ct = None
+    if "rotor_thrust" in caps["on"]:
+        say("running your performance_tables (family T) on the %s rotor for C_T" % d["name"])
+        ct, why = homework.ct_table(pkg, d["name"], np.arange(1.0, 24.01, 1.0), np.arange(-2.0, 32.01, 2.0))
+    gen = None
+    if "E" in caps.get("passed", []):
+        Om = np.linspace(0.0, 1.25, 126) * sheet["torque_law"]["Omega_rated_rad_s"]
+        g, _ = homework.generator_curve(pkg, sheet["torque_law"], Om)
+        gen = (Om, g[0]) if g is not None else None
+    region_fn = _region_fn(pkg, sheet) if gen is not None else None   # your E's region, per step
+    src = sources.SupervisedTurbine(R, B, sheet, table, ctl, bank=bank, ct=ct, schedule=S, U0=U, yaw_deg=yaw_deg,
+                                    region_fn=region_fn)
+    return (src, src.xy(gen)), None
+
+
 FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (family C)",
-                 "E": "your torque law (family E)", "T": "your performance tables (family T)"}
+                 "E": "your torque law (family E)", "H": "your controller (family H: E, F, G inside)",
+                 "T": "your performance tables (family T)"}
 
 
 def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=True, ready=None):
     """Serve the live view of a built scene and source until Ctrl+C (what run() ends with; a
     build-up script calls build, make_source, prints its narrative, then serve)."""
     from windviz.live import server
+    if sc.get("section") and "U" in src.channels and not getattr(src, "section", None):
+        src.section = sc["section"]            # the blade section of the page's inset (2/3 R)
+        bem = None
+        pkg = getattr(src, "package_path", None)
+        if pkg is not None and "T" in getattr(src, "passed", []) and getattr(src, "turbine_name", None) in homework.TURBINES:
+            print("Running your bem_sections (family T) on a grid of tip-speed ratio and pitch for the section inset ...")
+            bem, why = homework.section_tables(pkg, src.turbine_name)
+            if bem is None:
+                print("Note: %s; the inset uses the momentum estimate." % why)
+        sources.add_section(src, bem)
     eng = engine.Engine(src, speed=speed)
     # the time charts' first signals (the page fills up to 8 from the rest)
-    first = [k for k in ("U", "power_MW", "rpm", "pitch", "Cp", "thrust_kN", "lambda", "region")
+    first = [k for k in ("U", "power_MW", "rpm", "pitch", "Cp", "thrust_kN", "lambda", "region", "mode")
              if k in src.channels]
 
     def setup():
         return {"channels": src.channels, "inputs": src.inputs, "capabilities": caps, "xy": list(xy),
-                "families": FAMILY_LABELS, "source": label, "yaw0_deg": src.yaw0, "plot_first": first}
+                "families": FAMILY_LABELS, "source": label, "yaw0_deg": src.yaw0, "plot_first": first,
+                "groups": getattr(src, "groups", {}),
+                "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)
 
 
@@ -167,7 +271,7 @@ def run(turbine="IEA15MW", package=None, rpm=None, speed=1.0, port=8765, open_br
     if not steady:
         step = 1
     if step is not None and step < 2:
-        caps = dict(caps, on=[k for k in caps["on"] if k not in ("steady_point", "rotor_thrust", "torque_control")])
+        caps = dict(caps, on=[k for k in caps["on"] if k not in ("steady_point", "rotor_thrust", "torque_control", "start_stop")])
     src, xy, more, label = make_source(d, sc, caps, package, rpm=rpm, U=U, yaw_deg=yaw_deg, log=log, step=step)
     sc["notes"] = sc["notes"] + notes + more
     return serve(sc, caps, src, xy, label, speed=speed, port=port, open_browser=open_browser, ready=ready)

@@ -157,6 +157,19 @@ def nacelle_box(d):
 # ---------------------------------------------------------------------------
 # 3. The scene for the page
 # ---------------------------------------------------------------------------
+def section_at(d, frac=2.0 / 3.0):
+    """The blade station nearest radius frac R (for the page's section inset): its radius r (m),
+    chord (m), twist (deg) and outline (x/c, y/c; module header for the conventions)."""
+    from windviz.live.turbine import tip_radius
+    bl = d["blade"]
+    r_hub = d["hub"]["diameter_m"] / 2
+    r = r_hub + np.asarray(bl["z_m"], float)
+    i = int(np.argmin(np.abs(r - frac * float(tip_radius(d)))))
+    x, y = section_outline(d, i)
+    return {"r_m": float(r[i]), "chord_m": float(bl["chord_m"][i]), "twist_deg": float(bl["twist_deg"][i]),
+            "x": np.round(x, 4).tolist(), "y": np.round(y, 4).tolist()}
+
+
 def scene(d):
     """Everything the browser page needs to draw the turbine (plain data): meshes, where the rotor
     sits, and the numbers shown beside the view."""
@@ -173,7 +186,7 @@ def scene(d):
             "hub_center_m": hub_center, "tilt_deg": h["tilt_deg"], "cone_deg": h["cone_deg"],
             "hub_height_m": d["hub_height_m"], "tower_top_m": z_top, "offshore": bool(d.get("offshore")),
             "ground_z_m": 0.0 if d.get("offshore") else float(d["tower"]["z_m"][0]),
-            "meshes": meshes, "notes": d.get("notes", []),
+            "meshes": meshes, "notes": d.get("notes", []), "section": section_at(d),
             "facts": [["rotor diameter", "%.1f m" % (2 * R)], ["hub height", "%.1f m" % d["hub_height_m"]],
                       ["blades", "%d" % d["B"]], ["blade length", "%.1f m" % d["blade"]["z_m"][-1]],
                       ["precone / shaft tilt", "%.1f / %.1f deg" % (h["cone_deg"], h["tilt_deg"])]]}

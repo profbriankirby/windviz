@@ -7,7 +7,15 @@ driven by your homework functions -- your controller, your loads, your yaw contr
   dt_s              time step of the source (s)
   channels          {key: {"label", "sym", "unit", "family"}} ("sym": an ASCII symbol such as "Omega"
                     or "V_tip", shown as a Greek letter with a subscript): the signals it reports; "family" names the
-                    course family whose functions compute it (None for plain kinematics)
+                    course family whose functions compute it (None for plain kinematics); a
+                    DISCRETE state (a mode, a region, a switch) also gives "levels", its possible
+                    values: the page then fixes the chart's scale to them, labels each on the
+                    axis and draws the trace as steps; "max" (a fixed top of the scale, exceeded
+                    only by the data) and "ref" ({"value", "label"}: a dotted reference line) are
+                    optional
+  groups            optional {name: {"label", "members": [keys]}}: LINKED signals of one unit (e.g. the
+                    torques on the rotor): each keeps its own row in the table, under its family,
+                    but checking one checks them all and plots them together on one chart
   inputs            [{"key", "label", "unit", "min", "max", "step", "value"}]: settings the page
                     shows as sliders; set(key, value) changes one
   max_dt_s          optional, for a source without dynamics: the longest step that leaves its
@@ -29,6 +37,189 @@ import bisect
 import math
 
 import numpy as np
+
+# the control regions of the torque law (Jonkman et al. 2009, Sec. 7.4), and 0 for parked: the
+# levels of every "region" chart, so its scale is the same in every step
+REGION_LEVELS = [0, 1, 1.5, 2, 2.5, 3]
+
+
+def induction_axial(CT):
+    """Axial induction a from the rotor's thrust coefficient (momentum theory): CT = 4 a (1 - a), so
+    a = (1 - sqrt(1 - CT)) / 2 for CT <= 0.96; above it Glauert's empirical branch as corrected by
+    Buhl (2005, NREL/TP-500-36834) with F = 1: CT = 8/9 + (4 - 40/9) a + (50/9 - 4) a^2."""
+    CT = max(0.0, float(CT))
+    if CT <= 0.96:
+        return 0.5 * (1.0 - math.sqrt(1.0 - CT))
+    A, Bq, C = 50.0 / 9.0 - 4.0, 4.0 - 40.0 / 9.0, 8.0 / 9.0 - CT
+    return (-Bq + math.sqrt(max(Bq * Bq - 4 * A * C, 0.0))) / (2 * A)
+
+
+def section_state(src, U, Om, beta, CT):
+    """The flow and loads at the inset's blade section (radius r = src.section["r_m"], twist
+    src.section["twist_deg"]; set by live.make_source), from momentum theory with the rotor's
+    present C_T -- an estimate with a uniform axial induction, NOT a BEM solution
+    (Burton et al. 2011, Wind Energy Handbook, Sec. 3.2-3.5):
+      a      from C_T (induction_axial);  a' = a (1 - a) / lambda_r^2, lambda_r = Omega r / U
+             (the ideal rotor's tangential induction)
+      flow   axial U (1 - a), tangential Omega r (1 + a'): relative speed U_rel, inflow angle
+             phi = atan(U (1 - a) / (Omega r (1 + a'))), angle of attack alpha = phi - (twist + pitch)
+      behind the rotor (absolute): axial U (1 - a), swirl 2 a' Omega r against the blade motion
+      loads per blade per unit span:  Fn' = 4 pi rho U^2 a (1 - a) r / B   (along the wind)
+                                      Ft' = 4 pi rho U Omega a' (1 - a) r^2 / B   (along the motion)
+    Returns the values (m/s, deg, N/m) for the page; zeros when the rotor is stopped."""
+    sec = getattr(src, "section", None)
+    if not sec or U <= 0.1:
+        return {}
+    r = sec["r_m"]
+    bem = getattr(src, "section_bem", None)
+    if bem is not None:
+        # YOUR BEM (family T bem_sections), tabulated at start-up (homework.section_tables)
+        if Om <= 0:
+            return {"a": 0.0, "a_t": 0.0, "W_sec": U, "phi_sec": 90.0, "alpha_sec": 90.0 - (sec["twist_deg"] + beta),
+                    "swirl_sec": 0.0, "Fn_sec": 0.0, "Ft_sec": 0.0}
+        lam = Om * src.R / U
+        f = {q: TorqueLoop._lookup(bem["grid"], bem[q], lam, beta) for q in ("a", "ap", "alpha_deg", "fn", "ft")}
+        a, ap = f["a"], f["ap"]
+        ua, ut = U * (1 - a), Om * r * (1 + ap)
+        return {"a": a, "a_t": ap, "W_sec": math.hypot(ua, ut), "phi_sec": math.degrees(math.atan2(ua, ut)),
+                "alpha_sec": f["alpha_deg"], "swirl_sec": 2 * ap * Om * r,
+                "Fn_sec": f["fn"] * U * U / 1e3, "Ft_sec": f["ft"] * U * U / 1e3}
+    a = induction_axial(CT) if Om > 0 else 0.0
+    lam_r = Om * r / U
+    ap = a * (1 - a) / (lam_r * lam_r) if lam_r > 0.05 else 0.0
+    ua, ut = U * (1 - a), Om * r * (1 + ap)
+    phi = math.degrees(math.atan2(ua, ut))
+    k = 4 * math.pi * src.rho / src.B
+    return {"a": a, "a_t": ap, "W_sec": math.hypot(ua, ut), "phi_sec": phi,
+            "alpha_sec": phi - (sec["twist_deg"] + beta), "swirl_sec": 2 * ap * Om * r,
+            "Fn_sec": k * U * U * a * (1 - a) * r / 1e3, "Ft_sec": k * U * Om * ap * (1 - a) * r * r / 1e3}
+
+
+SECTION_CHANNELS = {          # the section inset's values, listed with the plant (family None)
+    "a": {"label": "axial induction (momentum, from C_T)", "sym": "a", "unit": "", "family": None},
+    "a_t": {"label": "tangential induction at 2/3 R", "sym": "a'", "unit": "", "family": None},
+    "W_sec": {"label": "relative speed at 2/3 R", "sym": "U_rel", "unit": "m/s", "family": None},
+    "phi_sec": {"label": "inflow angle at 2/3 R", "sym": "phi", "unit": "deg", "family": None},
+    "alpha_sec": {"label": "angle of attack at 2/3 R", "sym": "alpha", "unit": "deg", "family": None},
+    "swirl_sec": {"label": "wake swirl at 2/3 R", "sym": "2a'Omega r", "unit": "m/s", "family": None},
+    "Fn_sec": {"label": "normal force per span at 2/3 R", "sym": "F_n'", "unit": "kN/m", "family": None},
+    "Ft_sec": {"label": "tangential force per span at 2/3 R", "sym": "F_t'", "unit": "kN/m", "family": None}}
+
+
+def add_section(src, bem=None):
+    """Give a source the section inset (live.serve calls it with the scene's section): the
+    channels above, and reference scales for the page from the design point (rated tip speed at r,
+    and Fn' with a = 1/3 at the rated rotor speed and lambda*).  bem: homework.section_tables'
+    result (YOUR family-T BEM at the section) or None (the momentum estimate)."""
+    if not getattr(src, "section", None):
+        return
+    if bem is not None:
+        src.section_bem = {"grid": (list(map(float, bem["lambda"])), list(map(float, bem["pitch_deg"]))),
+                           **{q: np.asarray(bem[q], float).tolist() for q in ("a", "ap", "alpha_deg", "fn", "ft")}}
+        src.section = dict(src.section, r_m=bem["r_m"])         # your rotor's section radius
+    how = "your BEM, T" if bem is not None else "momentum, from C_T"
+    fam = "T" if bem is not None else None
+    # listed with the plant: right after the last signal without a family
+    keys = list(src.channels)
+    last = max([i for i, k in enumerate(keys) if src.channels[k]["family"] == fam], default=len(keys) - 1)
+    new = {}
+    for i, k in enumerate(keys):
+        new[k] = src.channels[k]
+        if i == last:
+            new.update({k2: dict(c, family=fam, label=c["label"].replace("(momentum, from C_T)", "(" + how + ")"))
+                        for k2, c in SECTION_CHANNELS.items() if k2 not in src.channels})
+    src.channels = new
+    r = src.section["r_m"]
+    Om = (src.channels.get("rpm", {}).get("ref", {}).get("value", 10.0)) * math.pi / 30.0
+    lam = src.channels.get("lambda", {}).get("ref", {}).get("value", 8.0)
+    U = Om * src.R / lam
+    src.section_refs = {"source": how, "V_ref_m_s": math.hypot(Om * r, U),
+                        "F_ref_kN_m": 4 * math.pi * src.rho * U * U * (1 / 3) * (2 / 3) * r / src.B / 1e3}
+
+
+def thrust_peak(src, S):
+    """Peak of T = 1/2 rho pi R^2 U^2 C_T(lambda, beta) along a steady schedule S (N), with the
+    source's C_T (your T, else the package's table); 0 if there is no C_T."""
+    if src.ct is not None:
+        grid, Z = src._gridT, src._ZT
+    elif "CT" in src._Z:
+        grid, Z = src._grid, src._Z["CT"]
+    else:
+        return 0.0
+    best = 0.0
+    for U, Om, b, brk in zip(S["U_m_s"], S["Omega_rad_s"], S["pitch_deg"], S["brake_on"]):
+        if brk < 0.5 and U > 0.1:
+            T = 0.5 * src.rho * math.pi * src.R ** 2 * U * U * src._lookup(grid, Z, Om * src.R / U, b)
+            best = max(best, T)
+    return best
+
+
+def lam_star_schedule(S, R):
+    """The design tip-speed ratio lambda* (where C_P peaks) from a family-C schedule:
+    lambda = Omega R / U at the running point of highest C_P."""
+    U, Om, cp = (np.asarray(S[k], float) for k in ("U_m_s", "Omega_rad_s", "Cp"))
+    ok = (np.asarray(S["brake_on"]) < 0.5) & (U > 0.1)
+    if not np.any(ok):
+        return None
+    k = int(np.argmax(np.where(ok, cp, -np.inf)))
+    return float(Om[k] * R / U[k])
+
+
+def lam_star_table(tab):
+    """lambda* from a performance table: the tip-speed ratio of the highest C_P (any pitch)."""
+    if tab is None or "Cp" not in tab:
+        return None
+    Cp = np.asarray(tab["Cp"], float)
+    i, _ = np.unravel_index(int(np.argmax(Cp)), Cp.shape)
+    return float(np.asarray(tab["lambda"], float)[i])
+
+
+BETZ = 16.0 / 27.0                     # the Betz limit of C_P (Betz 1920; Burton et al. 2011, Sec. 3.2)
+
+
+def mark_design(channels, lam_star=None, V_tip=None, rpm=None, P_MW=None, Q_MNm=None,
+                U_max=None, thrust_kN=None, brake_MNm=None):
+    """FIXED chart scales from the design values (the page draws each chart from 0 to "max", or
+    further only if the signal goes higher; a dotted line marks "ref").  Fixed scales keep a
+    trace's size meaningful from one moment, and one step, to the next:
+      C_P 0-0.6 (dotted: Betz 16/27), C_T 0-1.2; power 0-1.2 rated (dotted: rated); rotor speed
+      0-1.3 rated (dotted: rated; the 1.2 overspeed trip is in view); tip speed 0-1.2 rated;
+      lambda 0-1.5 lambda* (dotted: lambda*; lambda exceeds lambda* at the minimum rotor speed);
+      torques 0-1.2 the generator limit; brake 0-1.2 its capacity; thrust 0-1.2 its steady peak;
+      pitch 0-90 deg; winds 0-U_max; angles 0-360 deg; frequencies 0-1.3 rated."""
+    def scale(key, top, ref=None, label=None):
+        if key in channels and top:
+            c = dict(channels[key], max=float(top))
+            if ref:
+                c["ref"] = {"value": float(ref), "label": label % ref}
+            channels[key] = c
+    scale("Cp", 0.6, BETZ, "Betz limit %.3f")
+    scale("Ct", 1.2)
+    if lam_star:
+        scale("lambda", 1.5 * lam_star, lam_star, "design lambda* = %.2f")
+    if V_tip:
+        scale("tip_speed", 1.2 * V_tip, V_tip, "rated tip speed %.1f m/s")
+    if P_MW:
+        scale("power_MW", 1.2 * P_MW, P_MW, "rated %.1f MW")
+    if rpm:
+        scale("rpm", 1.3 * rpm, rpm, "rated %.2f rpm")
+        scale("rpm_f", 1.3 * rpm, rpm, "rated %.2f rpm")
+        for k, n in (("f_1P", 1), ("f_3P", 3)):
+            scale(k, 1.3 * n * rpm / 60.0)
+    if Q_MNm:
+        scale("Q_gen", 1.2 * Q_MNm, Q_MNm, "limit %.2f MN m")
+        scale("Q_aero", 1.2 * Q_MNm, Q_MNm, "generator limit %.2f MN m")
+    if brake_MNm:
+        scale("Q_brake", 1.2 * brake_MNm)
+    if thrust_kN:
+        scale("thrust_kN", 1.2 * thrust_kN)
+    for k in ("pitch", "pitch_dem"):
+        scale(k, 90.0)
+    if U_max:
+        for k in ("U", "U_mean", "U_nacelle"):
+            scale(k, U_max)
+    for k in ("azimuth", "yaw"):
+        scale(k, 360.0)
 
 
 class ConstantSpeed:
@@ -57,6 +248,7 @@ class ConstantSpeed:
             "f_3P": {"label": "blade-passing frequency", "sym": "f_%dP" % self.B, "unit": "Hz", "family": None},
             "yaw": {"label": "nacelle position", "sym": "phi_nac", "unit": "deg", "family": None},
         }
+        mark_design(self.channels, V_tip=self.rpm0 * np.pi / 30.0 * self.R, rpm=self.rpm0)
         self.reset()
 
     def set(self, key, value):
@@ -128,7 +320,8 @@ class SteadyOperation:
             "pitch": {"label": "blade pitch", "sym": "beta", "unit": "deg", "family": op},
             "Cp": {"label": "power coefficient", "sym": "C_P", "unit": "", "family": op},
             "power_MW": {"label": "electrical power", "sym": "P", "unit": "MW", "family": op},
-            "region": {"label": "control region (0 parked)", "sym": "", "unit": "", "family": op},
+            "region": {"label": "control region (0 parked)", "sym": "", "unit": "", "family": op,
+                       "levels": REGION_LEVELS},
             "tip_speed": {"label": "tip speed", "sym": "V_tip", "unit": "m/s", "family": op},
         }
         if ct is not None:
@@ -138,6 +331,11 @@ class SteadyOperation:
             "azimuth": {"label": "azimuth of blade 1", "sym": "psi_1", "unit": "deg", "family": kin},
             "f_3P": {"label": "blade-passing frequency", "sym": "f_%dP" % self.B, "unit": "Hz", "family": kin},
             "yaw": {"label": "nacelle position", "sym": "phi_nac", "unit": "deg", "family": kin}})
+        Om_max = float(np.max(schedule["Omega_rad_s"]))       # rated rotor speed of the schedule (rad/s)
+        th = [self.point(u)["thrust_N"] for u in schedule["U_m_s"]] if ct is not None else [0.0]
+        mark_design(self.channels, lam_star=lam_star_schedule(schedule, self.R), V_tip=Om_max * self.R,
+                    rpm=Om_max * 30 / np.pi, P_MW=float(tb["rated_power_W"]) / 1e6, U_max=self.U_max,
+                    thrust_kN=max(th) / 1e3)
         self.reset()
 
     # -- the schedule at one wind speed -----------------------------------------------------
@@ -184,6 +382,7 @@ class SteadyOperation:
              "azimuth": self.psi, "f_3P": self.B * rpm / 60.0, "yaw": self.yaw}
         if self.ct is not None:
             v["Ct"], v["thrust_kN"] = p["Ct"], p["thrust_N"] / 1e3
+        v.update(section_state(self, self.U, p["Omega_rad_s"], p["pitch_deg"], p["Ct"]))
         return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -om, "pitch_deg": [p["pitch_deg"]] * self.B,
                 "yaw_deg": self.yaw, "wind_from_deg": self.yaw, "values": v}
 
@@ -308,15 +507,29 @@ class TorqueLoop:
             "rpm": {"label": "rotor speed", "sym": "Omega", "unit": "rpm", "family": E},
             "rpm_f": {"label": "filtered rotor speed", "sym": "Omega_f", "unit": "rpm", "family": E},
             "Q_gen": {"label": "generator torque (braking)", "sym": "-Q_gen", "unit": "MN m", "family": E},
-            "region": {"label": "torque-law region", "sym": "", "unit": "", "family": E},
+            "region": {"label": "torque-law region (0 parked)", "sym": "", "unit": "", "family": E,
+                       "levels": REGION_LEVELS},
             "pitch": {"label": "blade pitch (stand-in)", "sym": "beta", "unit": "deg", "family": "C"},
+            "pitch_dem": {"label": "pitch demand (stand-in target)", "sym": "beta_dem", "unit": "deg", "family": "C"},
             "thrust_kN": {"label": "rotor thrust", "sym": "T", "unit": "kN", "family": T}}
         if T is None:                          # without your T the thrust uses the package's table
             self.channels["thrust_kN"]["family"] = kin
             self.channels = dict(sorted(self.channels.items(), key=lambda kv: kv[1]["family"] is not None))
+        self.groups = {   # linked signals: one chart, one click (module header)
+            "wind": {"label": "wind speed", "members": ["U_mean", "U"]},
+            "torque": {"label": "torques on the rotor (resisting ones shown positive)", "members": ["Q_aero", "Q_gen"]},
+            "pitch": {"label": "blade pitch", "members": ["pitch", "pitch_dem"]}}
+        Om_r = float(self.params["Omega_rated_rad_s"])        # rated rotor speed of the law (rad/s)
+        mark_design(self.channels, lam_star=lam_star_schedule(schedule, self.R), V_tip=Om_r * self.R,
+                    rpm=Om_r * 30 / np.pi, P_MW=float(op["rated_power_W"]) / 1e6, Q_MNm=self.Qmax / 1e6,
+                    U_max=self.U_max, thrust_kN=self.steady_thrust_peak() / 1e3)
         self.reset()
 
     # -- pieces --------------------------------------------------------------------------
+    def steady_thrust_peak(self):
+        """Peak rotor thrust (N) along your steady schedule (C), with your C_T (T) or the package's."""
+        return thrust_peak(self, self.S)
+
     @staticmethod
     def _lookup(grid, Z, x, y):
         """Z at (x, y), bilinear on grid = (xs, ys), clipped to the edges (= homework.bilinear)."""
@@ -398,7 +611,7 @@ class TorqueLoop:
         self.parked = None                     # decided on the first step
         self.ctl, self.Qg, self.Om_f, self.region = None, 0.0, 0.0, 0.0
         self.Om = self.schedule_at(self.U0, "Omega_rad_s")
-        self.beta = self.pitch_target(self.U0)
+        self.beta = self.dem = self.pitch_target(self.U0)
 
     def step(self):
         h = self.dt_s
@@ -409,13 +622,15 @@ class TorqueLoop:
         if park:
             # the stand-in supervisor: rotor held still, blades feathered, generator off
             self.Om, self.Qg, self.ctl, self.Om_f, self.region = 0.0, 0.0, None, 0.0, 0.0
+            self.dem = self.feather
             self.beta = min(self.feather, self.beta + self.rate * h)
         else:
             if self.parked:                    # leaving the parked state: start at the steady point
                 self.Om = self.schedule_at(self.U_mean, "Omega_rad_s")
             # stand-in pitch (class header), rate-limited
             dmax = self.rate * h
-            self.beta += min(max(self.pitch_target(U) - self.beta, -dmax), dmax)
+            self.dem = self.pitch_target(U)
+            self.beta += min(max(self.dem - self.beta, -dmax), dmax)
             # YOUR torque controller, once per step, on the (exact) measured speed
             out, self.ctl = self.fn(self.ctl, float(self.Om), float(self.beta), h, self.params)
             self.Qg = min(max(float(out["Q_gen_Nm"]), -self.Qmax), 0.0)
@@ -443,9 +658,10 @@ class TorqueLoop:
         rpm = self.Om * 30.0 / math.pi
         v = {"U": U, "U_mean": self.U_mean, "power_MW": -self.Qg * self.Om * self.eta / 1e6, "rpm": rpm,
              "rpm_f": self.Om_f * 30.0 / np.pi, "Q_gen": -self.Qg / 1e6, "region": self.region,
-             "Q_aero": Qa / 1e6, "lambda": lam, "Cp": cp, "pitch": self.beta,
+             "Q_aero": Qa / 1e6, "lambda": lam, "Cp": cp, "pitch": self.beta, "pitch_dem": self.dem,
              "thrust_kN": 0.5 * self.rho * math.pi * self.R ** 2 * U * U * ctv / 1e3,
              "tip_speed": self.Om * self.R, "azimuth": self.psi, "f_3P": self.B * rpm / 60.0, "yaw": self.yaw}
+        v.update(section_state(self, U, self.Om, self.beta, ctv))
         return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -om, "pitch_deg": [self.beta] * self.B,
                 "yaw_deg": self.yaw, "wind_from_deg": self.yaw, "values": v}
 
@@ -482,4 +698,295 @@ class TorqueLoop:
             specs.append({"key": "cp_lambda", "x": {"label": "tip-speed ratio", "sym": "lambda", "unit": "", "chan": "lambda", "max": 16.0},
                           "y": {"label": "power coefficient", "sym": "C_P", "unit": "", "chan": "Cp", "min": 0.0},
                           "curves": curves, "note": "curves: pitch 0, 5, 10, 15, 20 deg"})
+        return specs
+
+
+MODES = ("parked", "starting", "running", "stopping")     # the supervisor's modes (course plant)
+
+
+class SupervisedTurbine:
+    """YOUR whole controller (family H: your torque law E, pitch controller F and supervisor G
+    inside controller_step) running the course's plant in turbulent wind (build-up step 04): the
+    turbine starts parked and feathered with the brake on, and your supervisor starts it, runs it
+    and stops it.  The plant is the one that grades the capstone (courseware.plant), step by step:
+      measurements   t_s, dt_s, Omega_rad_s, pitch_deg (the actual pitch), U_m_s (the hub-point
+                     wind at the nacelle, not the rotor average): exact, no noise
+      generator      Q_gen = clip(command, -Q_max, 0);  P_elec = -Q_gen Omega eta
+      brake          capacity ramps from 0 to Q_brake over brake_deploy_s from when it is applied;
+                     Coulomb friction: holds the rotor at rest while the other torques are within
+                     its capacity, else opposes the motion; stops the rotor at zero speed
+      aerodynamics   Q_aero = 1/2 rho pi R^3 U^2 C_Q(lambda, beta) with the ROTOR-AVERAGED wind U
+      rotor          J dOmega/dt = Q_aero + Q_gen + Q_brake (RK4, commands held over the step)
+      pitch actuator beta moves toward the demand by at most rate_max dt, within [pitch_min,
+                     pitch_max]
+    Wind: U_mean + s sigma_1(U_mean) f(t) for both the rotor-averaged and the nacelle wind
+    (homework.turbulence_bank).  The mean wind follows the slider at most at GLIDE_M_S2 (0.2 m/s
+    per s: 8 -> 14 m/s in 30 s), as a change of the MEAN wind takes time; the gusts are the
+    turbulence on top.  (At 1 m/s per s, every rise trips the IEA 15-MW on overspeed: its 2 deg/s
+    pitch cannot keep up.)  A storm: set the
+    mean above cut-out and watch your supervisor stop the turbine, then restart it when the wind
+    falls below the restart speed.
+    controller: homework.controller's result; table: the package's table (Cp, CQ, CT arrays);
+    schedule: homework.steady_schedule's result or None (only for the chart curves).
+    """
+
+    GLIDE_M_S2 = 0.2                                         # fastest change of the mean wind (m/s per s)
+
+    def __init__(self, R_m, B, sheet, table, controller, bank=None, ct=None, schedule=None,
+                 U0=8.0, dt_s=0.05, yaw_deg=225.0, U_max=35.0, region_fn=None):
+        from windviz.live import homework
+        self._sig1 = lambda U: float(homework.sigma_iec(U))
+        self._lookup = TorqueLoop._lookup
+        self.R, self.B, self.dt_s = float(R_m), int(B), float(dt_s)
+        self.tab, self.bank, self.ct, self.S = table, bank, ct, schedule
+        self.fn, self.params = controller
+        # region_fn(Omega, beta) -> your torque law's region (family E) at the present speed and
+        # pitch; your controller reports only its mode, so this is shown beside it (None: not shown)
+        self.region_fn = region_fn
+        dr, op, sup = sheet["drivetrain"], sheet["operation"], sheet.get("supervisor", {})
+        self.supervisor = dict(sup)                          # the sheet's supervisor data (for notes)
+        self.J = float(dr["J_kg_m2"])                        # rotor + drivetrain inertia (kg m^2)
+        self.Qbrake = float(dr["brake_torque_Nm"])           # brake capacity on the rotor shaft (N m)
+        self.t_deploy = float(dr["brake_deploy_s"])          # brake deploy time (s)
+        self.rho = float(sheet["air"]["rho_kg_m3"])
+        self.eta = float(op["generator_efficiency"])
+        self.Qmax = float(sheet["torque_law"]["Q_max_Nm"])
+        self.rate = float(sheet["pitch_control"]["rate_max_deg_s"])
+        self.pmin, self.pmax = float(op["pitch_min_deg"]), float(op["pitch_max_deg"])
+        self.feather = float(op["feather_deg"])
+        self.Om_ref = float(op["rotor_speed_ref_rad_s"])
+        self.cut_out = float(sup.get("U_cut_out_m_s", op["cut_out_m_s"]))
+        self._grid = (list(map(float, table["lambda"])), list(map(float, table["pitch_deg"])))
+        self._Z = {k: np.asarray(table[k], float).tolist() for k in ("CQ", "Cp", "CT") if k in table}
+        if ct is not None:
+            self._gridT = (list(map(float, ct["lambda"])), list(map(float, ct["pitch_deg"])))
+            self._ZT = np.asarray(ct["CT"], float).tolist()
+        self._f = [list(map(float, f)) for f in bank["f"]] if bank else []
+        self._fn = [list(map(float, f)) for f in bank.get("f_nacelle", bank["f"])] if bank else []
+        self.U0, self.yaw0, self.U_max = float(U0), float(yaw_deg) % 360.0, float(U_max)
+        self.inputs = [
+            {"key": "U_mean", "label": "mean wind speed at hub height", "unit": "m/s", "min": 0.0,
+             "max": self.U_max, "step": 0.1, "value": round(self.U0, 1)},
+            {"key": "turb", "label": "turbulence (1 = IEC class B normal turbulence)", "unit": "",
+             "min": 0.0, "max": 2.0, "step": 0.05, "value": 1.0 if bank else 0.0},
+            {"key": "ramp", "label": "ramp of the mean wind (0 holds it)", "unit": "m/s per min",
+             "min": -3.0, "max": 3.0, "step": 0.25, "value": 0.0},
+            {"key": "yaw", "label": "nacelle position (rotor faces)", "unit": "deg", "min": 0.0,
+             "max": 359.0, "step": 1.0, "value": round(self.yaw0, 1)}]
+        kin, H, T = None, "H", ("T" if ct is not None else None)
+        self.channels = {
+            "U": {"label": "rotor-averaged wind", "sym": "U", "unit": "m/s", "family": kin},
+            "U_nacelle": {"label": "nacelle wind (measured)", "sym": "U_nac", "unit": "m/s", "family": kin},
+            "U_mean": {"label": "mean wind", "sym": "U_mean", "unit": "m/s", "family": kin},
+            "Q_aero": {"label": "aerodynamic torque", "sym": "Q_aero", "unit": "MN m", "family": kin},
+            "lambda": {"label": "tip-speed ratio", "sym": "lambda", "unit": "", "family": kin},
+            "Cp": {"label": "power coefficient", "sym": "C_P", "unit": "", "family": kin},
+            "Q_brake": {"label": "brake torque", "sym": "Q_brake", "unit": "MN m", "family": kin},
+            "tip_speed": {"label": "tip speed", "sym": "V_tip", "unit": "m/s", "family": kin},
+            "azimuth": {"label": "azimuth of blade 1", "sym": "psi_1", "unit": "deg", "family": kin},
+            "f_3P": {"label": "blade-passing frequency", "sym": "f_%dP" % self.B, "unit": "Hz", "family": kin},
+            "yaw": {"label": "nacelle position", "sym": "phi_nac", "unit": "deg", "family": kin},
+            "power_MW": {"label": "electrical power", "sym": "P", "unit": "MW", "family": H},
+            "rpm": {"label": "rotor speed", "sym": "Omega", "unit": "rpm", "family": H},
+            "pitch": {"label": "blade pitch", "sym": "beta", "unit": "deg", "family": H},
+            "pitch_dem": {"label": "pitch demand", "sym": "beta_dem", "unit": "deg", "family": H},
+            "Q_gen": {"label": "generator torque (braking)", "sym": "-Q_gen", "unit": "MN m", "family": H},
+            "mode": {"label": "supervisor mode (0 parked, 1 starting, 2 running, 3 stopping)", "sym": "", "unit": "",
+                     "family": H, "levels": [0, 1, 2, 3]},
+            "brake_on": {"label": "brake applied (1 on)", "sym": "", "unit": "", "family": H, "levels": [0, 1]},
+            "region": {"label": "torque-law region (your E at the present speed and pitch; 0 parked)", "sym": "",
+                       "unit": "", "family": "E", "levels": REGION_LEVELS},
+            "thrust_kN": {"label": "rotor thrust", "sym": "T", "unit": "kN", "family": T}}
+        if T is None:
+            self.channels = dict(sorted(self.channels.items(), key=lambda kv: kv[1]["family"] is not None))
+        self.groups = {   # linked signals: one chart, one click (module header)
+            "wind": {"label": "wind speed", "members": ["U_mean", "U", "U_nacelle"]},
+            "torque": {"label": "torques on the rotor (resisting ones shown positive)", "members": ["Q_aero", "Q_gen", "Q_brake"]},
+            "pitch": {"label": "blade pitch", "members": ["pitch", "pitch_dem"]},
+            # one drawn as a line, the other as dots: both stay visible where they overlap
+            "control": {"label": "supervisor mode and torque-law region", "members": ["mode", "region"],
+                        "dots": ["region"]}}
+        if region_fn is None:
+            del self.channels["region"]
+        mark_design(self.channels, lam_star=lam_star_table(table), V_tip=self.Om_ref * self.R,
+                    rpm=self.Om_ref * 30 / np.pi, P_MW=float(op["rated_power_W"]) / 1e6, Q_MNm=self.Qmax / 1e6,
+                    U_max=self.U_max, brake_MNm=self.Qbrake / 1e6, thrust_kN=self.steady_thrust_peak() / 1e3)
+        self.reset()
+
+    def steady_thrust_peak(self):
+        """Peak rotor thrust (N) along your steady schedule (C) if it passes, else 0 (auto scale)."""
+        return thrust_peak(self, self.S) if self.S is not None else 0.0
+
+    def warm_up(self, settle_s=60.0, max_s=900.0):
+        """Run YOUR controller through its start-up at full speed (no page), from parked to
+        running: until the generator has been producing power for settle_s seconds (or max_s in
+        all).  The view then opens on a running turbine; reset() still returns to parked.
+        Returns the simulated time (s) the start took (None if the turbine never produced)."""
+        on = None
+        while self.t < max_s:
+            v = self.step()["values"]
+            if v["power_MW"] > 0.0 and on is None:
+                on = self.t
+            elif v["power_MW"] <= 0.0:
+                on = None
+            if on is not None and self.t - on >= settle_s:
+                return on
+        return on
+
+    def _winds(self, t):
+        """(rotor-averaged, nacelle) wind (m/s) at time t (s)."""
+        if not self._f or self.turb <= 0.0:
+            return self.U_mean, self.U_mean
+        means = self.bank["means"]
+        k = min(range(len(means)), key=lambda j: abs(means[j] - self.U_mean))
+        s = self.turb * self._sig1(self.U_mean)
+        out = []
+        for f in (self._f[k], self._fn[k]):
+            x = (t / self.bank["dt_s"]) % len(f)
+            i = int(x)
+            out.append(max(0.0, self.U_mean + s * (f[i] + (x - i) * (f[(i + 1) % len(f)] - f[i]))))
+        return out[0], out[1]
+
+    def q_aero(self, U, Om, beta):
+        if U <= 0.1:
+            return 0.0
+        return 0.5 * self.rho * math.pi * self.R ** 3 * U * U * self._lookup(self._grid, self._Z["CQ"], Om * self.R / U, beta)
+
+    def set(self, key, value):
+        if key == "U_mean":
+            self.U_target = float(np.clip(value, 0.0, self.U_max))
+        elif key == "turb":
+            self.turb = float(np.clip(value, 0.0, 2.0))
+        elif key == "ramp":
+            self.ramp = float(np.clip(value, -3.0, 3.0))
+        elif key == "yaw":
+            self.yaw = float(value) % 360.0
+
+    def defaults(self, U0=None, turb=None):
+        """New starting values for the mean wind (m/s) and the turbulence scale (also what the
+        page's Reset returns to); applies them now (reset)."""
+        if U0 is not None:
+            self.U0 = float(np.clip(U0, 0.0, self.U_max))
+            self.inputs[0]["value"] = round(self.U0, 1)
+        if turb is not None and self.bank:
+            self.turb0 = float(np.clip(turb, 0.0, 2.0))
+            self.inputs[1]["value"] = self.turb0
+        self.reset()
+
+    def rated_speed_wind(self):
+        """The wind speed (m/s) at which your steady schedule (C) first reaches its rated rotor
+        speed (where region 2 ends), or None without a schedule."""
+        if self.S is None:
+            return None
+        Om, U = np.asarray(self.S["Omega_rad_s"], float), np.asarray(self.S["U_m_s"], float)
+        run = np.asarray(self.S["brake_on"]) < 0.5
+        k = np.flatnonzero(run & (Om >= 0.999 * Om[run].max()))
+        return float(U[k[0]]) if k.size else None
+
+    def reset(self):
+        """Parked and feathered, brake fully applied (as the course plant starts a run)."""
+        self.t, self.psi = 0.0, 90.0
+        self.U_mean, self.ramp, self.yaw = self.U0, 0.0, self.yaw0
+        self.U_target = self.U0
+        self.turb = getattr(self, "turb0", 1.0) if self.bank else 0.0
+        self.Om, self.beta, self.ctl = 0.0, self.feather, None
+        self.t_brake = -1e9
+        self.Qg = self.Qb = 0.0
+        self.mode, self.brake, self.dem = 0.0, True, self.feather
+
+    def step(self):
+        h, t = self.dt_s, self.t
+        U, Un = self._winds(t)
+        # YOUR controller, once per step, on the exact measurements
+        cmd, self.ctl = self.fn(self.ctl, {"t_s": t, "dt_s": h, "Omega_rad_s": self.Om,
+                                           "pitch_deg": self.beta, "U_m_s": Un}, self.params)
+        self.Qg = min(max(float(cmd["Q_gen_Nm"]), -self.Qmax), 0.0)
+        self.dem = float(cmd["pitch_dem_deg"])
+        if not math.isfinite(self.dem):
+            raise ValueError("your controller returned a pitch demand of %r" % self.dem)
+        brake = bool(cmd.get("brake_on", False))
+        if brake and self.t_brake is None:
+            self.t_brake = t
+        elif not brake:
+            self.t_brake = None
+        if self.t_brake is None:
+            Qb = 0.0
+        elif self.t_deploy <= 0:
+            Qb = self.Qbrake
+        else:
+            Qb = self.Qbrake * min(1.0, max(0.0, (t + h / 2 - self.t_brake) / self.t_deploy))
+        m = cmd.get("mode", -1)
+        self.mode = float(MODES.index(m)) if isinstance(m, str) and m in MODES else float(m)
+        self.brake, self.Qb = brake, Qb
+        # the rotor (RK4) with the brake as Coulomb friction (courseware.plant._rotor_step)
+        Om, J, b, Qg = self.Om, self.J, self.beta, self.Qg
+        if Qb > 0 and Om == 0.0:
+            Q0 = self.q_aero(U, 0.0, b) + Qg
+            s = 0.0 if abs(Q0) <= Qb else math.copysign(1.0, Q0)
+            hold = s == 0.0
+        else:
+            s, hold = (math.copysign(1.0, Om) if (Qb > 0 and Om != 0) else 0.0), False
+        if not hold:
+            def acc(om):
+                return (self.q_aero(U, om, b) + Qg - s * Qb) / J
+            k1 = acc(Om)
+            k2 = acc(Om + 0.5 * h * k1)
+            k3 = acc(Om + 0.5 * h * k2)
+            k4 = acc(Om + h * k3)
+            Om1 = Om + h / 6.0 * (k1 + 2 * k2 + 2 * k3 + k4)
+            self.Om = 0.0 if (s != 0 and math.copysign(1.0, Om1) != s) else Om1
+        # the pitch actuator
+        r = self.rate * h
+        self.beta = min(max(self.beta + min(max(self.dem - self.beta, -r), r), self.pmin), self.pmax)
+        self.t += h
+        # report
+        Om = self.Om
+        om = math.degrees(Om)
+        self.psi = (self.psi - om * h) % 360.0
+        lam = Om * self.R / U if U > 0.1 else 0.0
+        run = Om > 0
+        cp = self._lookup(self._grid, self._Z["Cp"], lam, self.beta) if (run and "Cp" in self._Z) else 0.0
+        if self.ct is not None:
+            ctv = self._lookup(self._gridT, self._ZT, lam, self.beta) if run else 0.0
+        else:
+            ctv = self._lookup(self._grid, self._Z["CT"], lam, self.beta) if (run and "CT" in self._Z) else 0.0
+        rpm = Om * 30.0 / math.pi
+        v = {"U": U, "U_nacelle": Un, "U_mean": self.U_mean, "Q_aero": self.q_aero(U, Om, self.beta) / 1e6,
+             "lambda": lam, "Cp": cp, "Q_brake": Qb / 1e6, "tip_speed": Om * self.R, "azimuth": self.psi,
+             "f_3P": self.B * rpm / 60.0, "yaw": self.yaw, "power_MW": -self.Qg * Om * self.eta / 1e6,
+             "rpm": rpm, "pitch": self.beta, "pitch_dem": self.dem, "Q_gen": -self.Qg / 1e6,
+             "mode": self.mode, "brake_on": float(brake),
+             "region": self.region_fn(Om, self.beta) if (self.region_fn is not None and Om > 0) else 0.0,
+             "thrust_kN": 0.5 * self.rho * math.pi * self.R ** 2 * U * U * ctv / 1e3}
+        v.update(section_state(self, U, Om, self.beta, ctv))
+        self.U_target = min(max(self.U_target + self.ramp / 60.0 * h, 0.0), self.U_max)
+        g = self.GLIDE_M_S2 * h
+        self.U_mean += min(max(self.U_target - self.U_mean, -g), g)
+        return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -om, "pitch_deg": [self.beta] * self.B,
+                "yaw_deg": self.yaw, "wind_from_deg": self.yaw, "values": v}
+
+    def xy(self, gen_curve=None):
+        """x-y charts: the state against your steady curves (C) and your torque law (E), when
+        those are available."""
+        specs = []
+        if gen_curve is not None:
+            Om, Q = gen_curve
+            specs.append({"key": "torque", "x": {"label": "rotor speed", "sym": "Omega", "unit": "rpm", "chan": "rpm"},
+                          "y": {"label": "generator torque (braking)", "sym": "-Q_gen", "unit": "MN m", "chan": "Q_gen"},
+                          "curves": [{"label": "your torque law at pitch 0 (E)", "x": (np.asarray(Om) * 30 / np.pi).tolist(),
+                                      "y": (-np.asarray(Q) / 1e6).tolist()}],
+                          "note": "your torque law (E), pitch 0"})
+        if self.S is not None:
+            S = self.S
+            run = S["brake_on"] < 0.5
+            U = S["U_m_s"].tolist()
+            def curve(y):
+                return [float(a) if r else None for a, r in zip(y, run)]
+            for key, lab, sym, unit, chan, y, note in (
+                    ("power", "electrical power", "P", "MW", "power_MW", S["P_elec_W"] / 1e6, "dot: now; curve: steady (C)"),
+                    ("rpm", "rotor speed", "Omega", "rpm", "rpm", S["Omega_rad_s"] * 30 / np.pi, "steady schedule (C)"),
+                    ("pitch", "blade pitch", "beta", "deg", "pitch", S["pitch_deg"], "steady schedule (C)")):
+                specs.append({"key": key, "x": {"label": "rotor-averaged wind", "sym": "U", "unit": "m/s", "chan": "U"},
+                              "y": {"label": lab, "sym": sym, "unit": unit, "chan": chan},
+                              "curves": [{"label": "your steady schedule (C)", "x": U, "y": curve(y)}], "note": note})
         return specs

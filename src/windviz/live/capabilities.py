@@ -19,7 +19,7 @@ CAPABILITIES = [
     ("steady_point", "the steady operating point at a wind speed you set: your schedule's Omega, pitch, Cp, power", ["C"], True),
     ("rotor_thrust", "C_T and the rotor thrust at that point from your performance tables", ["C", "T"], True),
     ("torque_control", "your torque law flying the rotor in turbulence, power out (pitch: your C schedule as a stand-in)", ["C", "E"], True),
-    ("start_stop", "start-up and shut-down with your pitch controller and supervisor", ["F", "G", "H"], False),
+    ("start_stop", "start-up and shut-down: your whole controller (torque, pitch, supervisor) in the course plant", ["E", "F", "G", "H"], True),
     ("loads", "thrust, blade-root moment and strain, tower-top motion", ["I", "J", "N", "R"], False),
     ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),
     ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),

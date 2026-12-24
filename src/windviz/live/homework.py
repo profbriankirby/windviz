@@ -25,8 +25,14 @@ Functions (each returns (result, None) or (None, why); none of them raises):
                                       short speed ramp; returned with the sheet's torque-law params
   generator_curve(pkg, params, Om)    family E, generator_torque: your static torque law at pitch 0
                                       on rotor speeds Om (rad/s), for the torque-speed chart
-  turbulence_bank(turbine)            rotor-averaged turbulent winds from the public visible cases of
-                                      the course's capstone (control H), normalized (see there)
+  turbulence_bank(turbine)            rotor-averaged and hub-point (nacelle) turbulent winds from the
+                                      public visible cases of the capstone (control H), normalized
+  section_tables(pkg, turbine, frac)  family T, bem_sections(rotor, U_m_s, Omega_rad_s, pitch_deg): YOUR
+                                      BEM at the blade section nearest frac R, tabulated over tip-speed
+                                      ratio and pitch, for the page's section inset
+  controller(pkg, sheet, table)       family H, controller_params(sheet, table) and
+                                      controller_step(state, meas, params): your whole controller
+                                      (your E, F and G inside), checked on a few steps at rest
 Units: SI, angles in deg, rotor speed in rad/s.  Packages: numpy.
 """
 
@@ -200,7 +206,10 @@ def turbulence_bank(turbine):
         U(t) = U + s sigma_1(U) f(t),
     keeping the case's own rotor averaging (the rotor-averaged wind varies less than the hub point).
     The last 10 s are cross-faded into the first 10 s, so each record loops without a jump.
-    Returns ({"dt_s", "means": [Ubar...], "f": [array...]}, None) or (None, why)."""
+    The nacelle (hub-point) wind of the same case, which the controller measures, is normalized
+    the same way ("f_nacelle"; same Ubar and sigma_1).
+    Returns ({"dt_s", "means": [Ubar...], "f": [array...], "f_nacelle": [array...]}, None) or
+    (None, why)."""
     try:
         from windviz import cases
         found = {}
@@ -212,21 +221,101 @@ def turbulence_bank(turbine):
                     if _ref_name(c["inputs"].get("sheet")) != want:
                         continue
                     U = np.asarray(c["inputs"]["U_rotor"], float)
-                    found[round(float(U.mean()), 1)] = (U, float(c["inputs"]["dt_s"]))
+                    Un = np.asarray(c["inputs"].get("U_nacelle", U), float)
+                    found[round(float(U.mean()), 1)] = (U, Un, float(c["inputs"]["dt_s"]))
             if found:
                 break
         if not found:
             return None, "no turbulent winds among the visible cases (family H): the wind is steady"
-        means, fs, dt = [], [], None
-        for Ubar in sorted(found):
-            U, dt = found[Ubar]
-            f = (U - Ubar) / sigma_iec(Ubar)
-            N = int(round(10.0 / dt))
+        means, fs, fns, dt = [], [], [], None
+
+        def loop(f, N):
             w = np.linspace(0.0, 1.0, N)
             g = f[:f.size - N].copy()
             g[:N] = w * f[:N] + (1.0 - w) * f[f.size - N:]
+            return g
+        for Ubar in sorted(found):
+            U, Un, dt = found[Ubar]
+            N = int(round(10.0 / dt))
             means.append(Ubar)
-            fs.append(g)
-        return {"dt_s": dt, "means": means, "f": fs}, None
+            fs.append(loop((U - Ubar) / sigma_iec(Ubar), N))
+            fns.append(loop((Un - Ubar) / sigma_iec(Ubar), N))
+        return {"dt_s": dt, "means": means, "f": fs, "f_nacelle": fns}, None
     except Exception as e:
         return None, "could not read the turbulent winds (%s: %s)" % (type(e).__name__, e)
+
+
+def raw_table(pkg, turbine):
+    """The package's performance table as it is stored (plain lists): what controller_params gets."""
+    try:
+        return json.loads((Path(pkg) / "data" / "tables" / ("%s.json" % turbine)).read_text(encoding="utf-8")), None
+    except Exception as e:
+        return None, "no performance table for the %s in your package (%s)" % (turbine, e)
+
+
+def controller(pkg, sheet, table):
+    """Your family-H controller: (controller_step, params) with params = your
+    controller_params(sheet, table), after a check of 20 steps with the rotor parked in an 8 m/s
+    wind (the commands must be finite numbers; Q_gen_Nm <= 0)."""
+    try:
+        mod = _module(pkg, "H")
+        if mod is None:
+            return None, "no controller.py in your windpower folder"
+        for name in ("controller_params", "controller_step"):
+            if not callable(getattr(mod, name, None)):
+                return None, "your controller.py has no %s" % name
+        params = mod.controller_params(sheet, table)
+        state = None
+        for k in range(20):
+            meas = {"t_s": 0.05 * k, "dt_s": 0.05, "Omega_rad_s": 0.0,
+                    "pitch_deg": float(sheet["operation"].get("feather_deg", 90.0)), "U_m_s": 8.0}
+            cmd, state = mod.controller_step(state, meas, params)
+            q, dem = float(cmd["Q_gen_Nm"]), float(cmd["pitch_dem_deg"])
+            if not (np.isfinite(q) and np.isfinite(dem)) or q > 1e-6:
+                return None, "your controller_step returned Q_gen_Nm = %r, pitch_dem_deg = %r at rest" % (q, dem)
+        return (mod.controller_step, params), None
+    except Exception as e:
+        return None, "could not run your controller (%s: %s)" % (type(e).__name__, e)
+
+
+def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.0):
+    """Your BEM (family T, bem_sections) at the blade section nearest frac R, tabulated for the live
+    view's section inset: bem_sections is run once per (lambda, beta) on the grid, at U_ref with
+    Omega = lambda U_ref / R, and the section's values are kept.  The flow angles and inductions
+    depend on lambda and beta only (Reynolds-number effects neglected), and the loads scale with
+    U^2, so the inset rebuilds any operating point:
+        a, a', phi, alpha, C_L, C_D:  bilinear in (lambda, beta)
+        Fn'(U) = fn U^2,  Ft'(U) = ft U^2,   fn = Fn'(U_ref) / U_ref^2   (N/m per (m/s)^2)
+    Returns ({"r_m", "lambda", "pitch_deg", "a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "fn", "ft"},
+    None) or (None, why)."""
+    from windviz import grading
+    try:
+        case = _case("T", "bem_sections", "rotor", turbine)
+        if case is None:
+            return None, "no visible case of family T runs bem_sections on the %s rotor" % turbine
+        mod = _module(pkg, "T")
+        if mod is None or not callable(getattr(mod, "bem_sections", None)):
+            return None, "no bem_sections in your windpower folder"
+        rot = json.loads((Path(pkg) / case["inputs"]["rotor"]["$package"]).read_text(encoding="utf-8"))
+        bl = rot.get("blade", rot)
+        R, r = float(bl["R"]), np.asarray(bl["r_m"], float)
+        k = int(np.argmin(np.abs(r - frac * R)))
+        # 15 x 12 = 180 calls of your bem_sections (about 10 s; each call solves every section)
+        lam = np.arange(1.0, 22.01, 1.5) if lam is None else np.asarray(lam, float)
+        pitch = np.arange(-2.0, 31.01, 3.0) if pitch is None else np.asarray(pitch, float)
+        keys = ("a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "Fn_N_m", "Ft_N_m")
+        out = {q: np.zeros((lam.size, pitch.size)) for q in keys}
+        base = grading.resolve_inputs(dict(case["inputs"]), mod)     # the rotor (with its polars) read once
+        for i, L in enumerate(lam):
+            for j, b in enumerate(pitch):
+                try:
+                    res = mod.bem_sections(**dict(base, U_m_s=U_ref, Omega_rad_s=float(L * U_ref / R), pitch_deg=float(b)))
+                except Exception as e:
+                    return None, "your bem_sections failed at lambda %g, pitch %g deg: %s: %s" % (L, b, type(e).__name__, e)
+                for q in keys:
+                    out[q][i, j] = float(res[q][k])
+        return {"r_m": float(r[k]), "lambda": lam, "pitch_deg": pitch, "a": out["a"], "ap": out["ap"],
+                "phi_deg": out["phi_deg"], "alpha_deg": out["alpha_deg"], "cl": out["cl"], "cd": out["cd"],
+                "fn": out["Fn_N_m"] / U_ref ** 2, "ft": out["Ft_N_m"] / U_ref ** 2}, None
+    except Exception as e:
+        return None, "could not run your bem_sections (%s: %s)" % (type(e).__name__, e)

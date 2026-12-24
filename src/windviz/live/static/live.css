@@ -5,41 +5,38 @@
    --left and --top are set by dragging the dividers (live.js). */
 html, body { margin: 0; height: 100%; font-family: Georgia, "Times New Roman", serif; color: #1d2733; }
 body { display: grid; height: 100vh; overflow: hidden;
-       grid-template-columns: var(--left, 60%) 6px minmax(260px, 1fr);
-       grid-template-rows: var(--top, 60%) 6px minmax(80px, 1fr); }
+       grid-template-columns: var(--left, 36%) 6px minmax(260px, 1fr);
+       grid-template-rows: var(--top, 51%) 6px minmax(80px, 1fr); }
 #view { grid-row: 1; grid-column: 1; position: relative; min-width: 0; min-height: 0; background: #cfe0ee; overflow: hidden; }
 #view canvas:not(#compass) { display: block; }
 #hsplit { grid-row: 2; grid-column: 1; cursor: row-resize; }
 #band { grid-row: 3; grid-column: 1; overflow-y: auto; background: #fbfbfa; min-height: 0; }
 #vsplit { grid-row: 1 / 4; grid-column: 2; cursor: col-resize; }
-#side { grid-row: 1 / 4; grid-column: 3; overflow-y: auto; padding: 8px 12px; background: #f6f7f8; font-size: 14px; min-width: 0; }
+#side { grid-row: 1 / 4; grid-column: 3; overflow-y: auto; padding: 8px 12px; background: #f6f7f8; font-size: 19px; min-width: 0; }
 .split { background: #ccd3da; }
 .split:hover { background: #9fb0bf; }
 body.full #view { grid-row: 1 / 4; grid-column: 1 / 4; }
 body.full #hsplit, body.full #band, body.full #vsplit, body.full #side { display: none; }
 
-#overlay { position: absolute; left: 10px; top: 8px; font-size: 13px; background: rgba(255,255,255,0.75);
+#overlay { position: absolute; left: 10px; top: 8px; font-size: 16.2px; background: rgba(255,255,255,0.75);
            padding: 5px 9px; border-radius: 4px; pointer-events: none; white-space: pre; }
 #compass { position: absolute; right: 8px; top: 8px; width: 96px; height: 96px; pointer-events: none; }
 #views { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.vgroup { background: rgba(255,255,255,0.7); border-radius: 4px; padding: 2px 6px; font-size: 12px; }
-#views button { font-size: 12px; padding: 1px 7px; }
+.vgroup { background: rgba(255,255,255,0.7); border-radius: 4px; padding: 2px 6px; font-size: 15px; }
+#views button { font-size: 15px; padding: 1px 7px; }
 
 #bandhead { position: sticky; top: 0; background: #fbfbfa; display: flex; gap: 14px; align-items: center;
-            padding: 4px 10px; border-bottom: 1px solid #e1e5e9; font-size: 13px; z-index: 1; }
+            padding: 4px 10px; border-bottom: 1px solid #e1e5e9; font-size: 16.2px; z-index: 1; }
 #charts { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; padding: 0 4px; }
 #charts canvas { display: block; }
 
-h1 { font-size: 17px; margin: 2px 0 6px; }
-h2 { font-size: 14px; margin: 14px 0 5px; border-bottom: 1px solid #d5dbe0; }
-.hint { font-weight: normal; color: #6b7782; font-size: 12px; }
-table#facts, table#channels { border-collapse: collapse; width: 100%; }
-table#facts td, table#channels td { padding: 1px 4px; }
+h1 { font-size: 21.2px; margin: 2px 0 6px; }
+h2 { font-size: 17.5px; margin: 14px 0 5px; border-bottom: 1px solid #d5dbe0; }
+.hint { font-weight: normal; color: #6b7782; font-size: 15px; }
+table#facts { border-collapse: collapse; width: 100%; }
+table#facts td { padding: 1px 4px; }
 table#facts td:last-child { text-align: right; }
-table#channels td.val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-table#channels td.unit { color: #4a5560; white-space: nowrap; }
-table#channels tr.fam td { color: #6b7782; font-size: 12px; padding-top: 5px; }
-#status { margin: 6px 0; color: #34495e; font-size: 13px; }
+#status { margin: 6px 0; color: #34495e; font-size: 16.2px; }
 #error { background: #fdecea; color: #8a1c13; padding: 6px; border-radius: 4px; white-space: pre-wrap; }
 .row { display: flex; gap: 8px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
 button { font: inherit; padding: 2px 10px; cursor: pointer; }
@@ -51,3 +48,19 @@ button { font: inherit; padding: 2px 10px; cursor: pointer; }
 .cap-on { color: #1e6b33; }
 .cap-next { color: #6b7782; }
 ul#notes { padding-left: 18px; color: #4a5560; }
+
+/* the signal list: two columns, each family's rows under its heading */
+#channels { column-count: 2; column-gap: 22px; }
+#channels .fam { color: #6b7782; font-size: 16px; padding-top: 6px; break-after: avoid; }
+#channels .chanrow { display: grid; grid-template-columns: 1fr auto 3.2em; gap: 6px; align-items: baseline;
+                     break-inside: avoid; padding: 1px 4px; }
+#channels .val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#channels .unit { color: #4a5560; white-space: nowrap; }
+/* linked signals (one chart): their rows are highlighted, each with its line color */
+#channels .chanrow.linked { background: #eaf1f8; box-shadow: inset 4px 0 0 var(--linecolor, transparent); }
+/* the operating charts: a 2 x 2 grid */
+#xy { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#xy canvas { margin: 0; }
+/* the blade-section inset (lower right of the turbine view) */
+#inset { position: absolute; right: 8px; bottom: 82px; width: 250px; height: 320px; pointer-events: none;
+         background: rgba(255,255,255,0.86); border: 1px solid #c8d0d8; border-radius: 6px; }

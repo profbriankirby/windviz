@@ -4,7 +4,7 @@
   MIT license, shipped in this folder) and shows the signals the Python engine streams.
   Nothing here computes physics: every number comes from the Python side.
 
-  Layout (windviz PLAN decision 9c): the turbine top left (60 % x 60 % by default), wide
+  Layout (windviz PLAN decision 9c): the turbine top left (36 % x 51 % by default), wide
   time-history strips below it on one time axis, and a right column with the controls, the table
   of every signal (check one to plot it), x-y charts with the current state as a moving dot, what
   is unlocked and notes.  Both dividers can be dragged; the F key shows the turbine alone.
@@ -21,6 +21,7 @@
 <body>
 <div id="view">
   <div id="overlay"></div>
+  <canvas id="inset" hidden title="the blade section at 2/3 R, seen from the tip: velocities and forces"></canvas>
   <canvas id="compass" width="96" height="96" title="north (red) and the wind (blue arrow: where it blows to)"></canvas>
   <div id="views">
     <span class="vgroup">to the wind:
@@ -74,7 +75,7 @@
   <h2>Settings</h2>
   <div id="inputs"></div>
   <h2>Signals <span class="hint">(check to plot below the turbine)</span></h2>
-  <table id="channels"></table>
+  <div id="channels"></div>
   <h2>Operating charts</h2>
   <div id="xy"></div>
   <h2>Turbine</h2>
