@@ -1005,3 +1005,207 @@ class SupervisedTurbine:
                               "y": {"label": lab, "sym": sym, "unit": unit, "chan": chan},
                               "curves": [{"label": "your steady schedule (C)", "x": U, "y": curve(y)}], "note": note})
         return specs
+
+
+class BladeLoads:
+    """Build-up step 05: the blade loads of a running turbine (step 03 or 04 source), QUASI-STATIC --
+    the blade bends at once to the present load, without vibrating (that comes with the dynamics
+    of families M-Q).  Every update_s seconds of simulated time, from the inner source's wind U,
+    rotor speed Omega and pitch beta:
+      loads along the span   Fn'(r) = U^2 fn(lambda, beta; r), YOUR BEM (family T bem_sections),
+                             tabulated over (lambda, beta) at start-up (homework.section_tables)
+      bending moment         M(r) = YOUR flap_moment(r, Fn', r_hub) (family J)
+      cap strain             eps(s) = M(s) (h(s)/2) / EI(s)  (outer face of the spar cap, h the cap
+                             depth, EI the published blade's flapwise stiffness; the largest along
+                             the span is reported) against the design allowable Xc / (gamma_m E)
+      deflection             delta(s_k) = YOUR tip_deflection on the blade cut at s_k (family J): the
+                             deflection at a station depends only on the curvature inboard of it, so
+                             the truncated blade's tip deflection IS the deflection there; drawn on
+                             the 3-D blades (flapwise)
+      tip-tower clearance    YOUR tip_clearance (undeflected, family J) minus the tip deflection
+      running DEL            YOUR fatigue_del (family I) of the root moment over the last 10 min
+                             (m = 10, 1-Hz equivalent: n_eq = window length in s), every 10 s
+    The blade's natural frequencies (YOUR blade_modes, family N) are reported in the notes.
+    For the blade-bending inset (blade 1 drawn pointing straight down, seen from the side), also
+    the profiles along the span (beam statics of the same loads; Gere & Goodno, Mechanics of
+    Materials, ch. 4-5):
+      shear force            V(r) = integral from r to R of Fn'(r') dr'       (N; zero at the tip)
+      axial force            N(s) = integral from s to L of m(s') [Omega^2 (r_hub + s' cos k) cos k
+                                    + g cos(k + tau)] ds'   (N; centrifugal + gravity, blade down;
+                                    k cone, tau shaft tilt, m mass per length from the N case)
+      axial stress           sigma_ax = N rho_lam / m   (Pa: N spread over the laminate area
+                                    A = m / rho_lam -- the mean over the section; the stiffer caps
+                                    carry somewhat more, so this is an estimate)
+      cap bending stress     sigma_b = E M h / (2 EI)   (Pa, outer face of the cap)
+      the two cap faces      upwind (tension) sigma_ax + sigma_b, downwind (compression)
+                             sigma_ax - sigma_b, against the design allowables Xt/gamma_m, -Xc/gamma_m
+    inner: the running source; struct: homework.blade_structure; fns: homework.blade_functions;
+    bem: homework.section_tables (with every section's loads)."""
+
+    FORWARD = ("section", "section_bem", "section_refs", "package_path", "passed", "turbine_name")
+    DISP = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0]       # stations drawn bent (fraction of L)
+
+    def __init__(self, inner, struct, fns, bem, update_s=0.25):
+        object.__setattr__(self, "inner", inner)
+        self.struct, self.fns, self.bem_tables = struct, fns, bem
+        self.dt_s, self.inputs, self.yaw0 = inner.dt_s, inner.inputs, inner.yaw0
+        self.groups = dict(getattr(inner, "groups", {}))
+        self.k_update = max(1, int(round(update_s / inner.dt_s)))
+        self.update_s = self.k_update * inner.dt_s
+        # the structural stations and data (plain lists: one value at a time is fast in Python)
+        s = np.asarray(struct["s_m"], float)
+        self.s, self.EI, self.h = s, np.asarray(struct["EI_Nm2"], float), np.asarray(struct["h_m"], float)
+        self.L = float(s[-1])                                          # blade length (m)
+        self.eps_allow = struct["Xc_Pa"] / (struct["gamma_m"] * struct["E_Pa"])   # design strain
+        self.E = float(struct["E_Pa"])                                 # cap modulus (Pa)
+        self.cut = [int(np.searchsorted(s, f * self.L - 1e-9)) for f in self.DISP]
+        # your BEM's loads of every section, as (lambda, beta) tables
+        self.grid = (np.asarray(bem["lambda"], float), np.asarray(bem["pitch_deg"], float))
+        self.fn_all = np.asarray(bem["fn_all"], float)                 # (n_lambda, n_pitch, n_sections)
+        self.r_all, self.r_hub = list(map(float, bem["r_all_m"])), float(bem["r_hub_m"])
+        # for the profiles: mass per length, laminate density, cone and tilt
+        self.m = np.asarray(struct["m_kg_m"], float)                   # kg/m at the stations
+        self.rho_lam = float(struct["rho_lam_kg_m3"])                  # kg/m^3
+        geo = struct["clearance_inputs"]
+        self.cone, self.tilt = math.radians(geo["cone_deg"]), math.radians(geo["tilt_deg"])
+        self.channels = dict(inner.channels)
+        self.channels.update({
+            "M_root": {"label": "blade-root flap moment", "sym": "M_root", "unit": "MN m", "family": "J"},
+            "eps_cap": {"label": "spar-cap strain, largest along the span", "sym": "epsilon", "unit": "microstrain", "family": "J"},
+            "tip_defl": {"label": "tip deflection (flapwise)", "sym": "delta_tip", "unit": "m", "family": "J"},
+            "clearance": {"label": "tip-tower clearance (blade passing the tower)", "sym": "c", "unit": "m", "family": "J"},
+            "DEL_root": {"label": "10-min DEL of the root moment (m = 10, 1 Hz)", "sym": "M_DEL", "unit": "MN m", "family": "I"}})
+        self._fixed_scales()
+        self.reset_loads()
+
+    # attribute handling: the inner source does the simulating; a few attributes set by live.serve
+    # (the section inset's) must reach it too
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, "inner"), name)
+
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+        if name in self.FORWARD:
+            setattr(self.inner, name, value)
+
+    def _fixed_scales(self):
+        """Design scales: the root moment at the design point (lambda*, pitch 0, the wind of rated
+        tip speed at lambda*) x 1.6 for gusts; strain to the design allowable; deflection and
+        clearance to the undeflected clearance."""
+        lam = self.channels.get("lambda", {}).get("ref", {}).get("value", 8.0)
+        Vt = self.channels.get("tip_speed", {}).get("ref", {}).get("value", 80.0)
+        U = Vt / lam
+        L0 = self._loads(U, Vt / self.inner.R, 0.0, deflect=False)
+        M0 = L0["M_root"]
+        c0 = self.fns["clearance0_m"]
+        # the inset's fixed scales: 1.6 x the design point's largest values (gusts)
+        sig = max(max(abs(x) for x in L0["sig_up"]), max(abs(x) for x in L0["sig_dn"]))
+        self.bend_scales = {"sig_MPa": 1.6 * sig / 1e6, "V_kN": 1.6 * L0["V"][0] / 1e3,
+                            "Fn_kN_m": 1.6 * max(L0["Fn"]) / 1e3}
+        for key, top, ref, label, place in (
+                ("M_root", 1.6 * M0 / 1e6, None, None, None),
+                ("eps_cap", 1e6 * self.eps_allow, 1e6 * self.eps_allow, "design allowable %.0f", "above"),
+                ("tip_defl", 1.1 * c0, c0, "undeflected clearance %.1f m", "above"),
+                ("clearance", 1.1 * c0, c0, "undeflected %.1f m", "title")):
+            c = dict(self.channels[key], max=float(top))
+            if ref is not None:
+                c["ref"] = {"value": float(ref), "label": label % ref, "place": place}
+            self.channels[key] = c
+
+    def reset_loads(self):
+        self.n = 0
+        self.hist, self.loads = [], None
+        self.del_MNm = 0.0
+
+    def set(self, key, value):
+        self.inner.set(key, value)
+
+    def reset(self):
+        self.inner.reset()
+        self.reset_loads()
+
+    def _fn(self, lam, beta):
+        """Fn'/U^2 of every section at (lambda, beta): bilinear in the table, clipped to its edges."""
+        L, P = self.grid
+        x, y = min(max(lam, L[0]), L[-1]), min(max(beta, P[0]), P[-1])
+        i = min(max(int(np.searchsorted(L, x)) - 1, 0), L.size - 2)
+        j = min(max(int(np.searchsorted(P, y)) - 1, 0), P.size - 2)
+        tx, ty = (x - L[i]) / (L[i + 1] - L[i]), (y - P[j]) / (P[j + 1] - P[j])
+        Z = self.fn_all
+        return ((1 - tx) * (1 - ty) * Z[i, j] + tx * (1 - ty) * Z[i + 1, j]
+                + (1 - tx) * ty * Z[i, j + 1] + tx * ty * Z[i + 1, j + 1])
+
+    def _loads(self, U, Om, beta, deflect=True):
+        """The quasi-static loads at wind U (m/s), rotor speed Om (rad/s), pitch beta (deg)."""
+        lam = Om * self.inner.R / U if U > 0.1 else 0.0
+        Fn = (self._fn(lam, beta) * U * U).tolist()                    # N/m along the span
+        M = [float(x) for x in np.ravel(self.fns["flap_moment"](self.r_all, Fn, self.r_hub)["M_Nm"])]
+        # the moment at the structural stations (s from the root): your M at r_hub, then each section
+        Ms = np.interp(self.r_hub + self.s, [self.r_hub] + self.r_all, M)
+        eps = Ms * (self.h / 2.0) / self.EI
+        k = int(np.argmax(np.abs(eps)))
+        out = {"M_root": M[0], "eps": float(eps[k]), "s_eps": float(self.s[k])}
+        out.update(self._profiles(Fn, eps, Om))
+        if deflect:
+            td = self.fns["tip_deflection"]
+            d = []
+            for c in self.cut:                                        # the blade cut at each drawn station
+                c = max(c, 1)
+                d.append(float(np.ravel(td(self.s[:c + 1].tolist(), self.EI[:c + 1].tolist(), Ms[:c + 1].tolist())["delta_m"])[0]))
+            out["defl"] = d
+        return out
+
+    def _profiles(self, Fn, eps, Om):
+        """Shear force at the BEM sections, the cap stresses at the structural stations (class
+        header): V (N), sig_up / sig_dn (Pa), plus the loads Fn' (N/m)."""
+        r = np.array(self.r_all + [self.inner.R])                      # sections, then the tip
+        f = np.array(list(Fn) + [0.0])                                 # Fn' falls to zero at the tip
+        piece = 0.5 * (f[1:] + f[:-1]) * np.diff(r)                    # trapezoid between sections
+        V = np.concatenate((np.cumsum(piece[::-1])[::-1], [0.0]))[:-1]  # integral from r_i to R
+        # axial force from the tip inward: centrifugal along the coned blade plus gravity (blade down)
+        s, ck = self.s, math.cos(self.cone)
+        q = self.m * (Om * Om * (self.r_hub + s * ck) * ck + 9.81 * math.cos(self.cone + self.tilt))
+        dN = 0.5 * (q[1:] + q[:-1]) * np.diff(s)
+        Nax = np.concatenate((np.cumsum(dN[::-1])[::-1], [0.0]))      # N, zero at the tip
+        sig_ax = Nax * self.rho_lam / np.maximum(self.m, 1e-6)
+        sig_b = self.E * eps                                           # E eps = E M h / (2 EI)
+        return {"Fn": [float(x) for x in Fn], "V": V.tolist(), "N_ax": Nax.tolist(),
+                "sig_up": (sig_ax + sig_b).tolist(), "sig_dn": (sig_ax - sig_b).tolist()}
+
+    def bend_setup(self):
+        """The inset's static data: geometry, stations, allowables and fixed scales."""
+        geo = self.struct["clearance_inputs"]
+        g = self.struct["gamma_m"]
+        return {"s_m": self.s.tolist(), "s_sec_m": [x - self.r_hub for x in self.r_all],
+                "r_hub_m": self.r_hub, "L_m": self.L, "cone_deg": geo["cone_deg"], "tilt_deg": geo["tilt_deg"],
+                "overhang_m": geo["overhang_m"], "prebend_m": geo["prebend_m"], "z_hub_m": geo["z_hub_m"],
+                "tower_z": list(geo["tower_z"]), "tower_D": list(geo["tower_D"]),
+                "clearance0_m": self.fns["clearance0_m"],
+                "allow_t_MPa": self.struct["Xt_Pa"] / g / 1e6, "allow_c_MPa": self.struct["Xc_Pa"] / g / 1e6,
+                "rho_lam": self.rho_lam, **self.bend_scales}
+
+    def step(self):
+        st = self.inner.step()
+        v = st["values"]
+        if self.n % self.k_update == 0 or self.loads is None:
+            U, Om, beta = v.get("U", 0.0), v.get("rpm", 0.0) * math.pi / 30.0, st["pitch_deg"][0]
+            self.loads = self._loads(max(U, 0.1), Om, beta)
+            self.hist.append(self.loads["M_root"])
+            win = int(round(600.0 / self.update_s))                   # the last 10 min
+            if len(self.hist) > win:
+                del self.hist[:len(self.hist) - win]
+            if len(self.hist) >= 8 and (self.n // self.k_update) % int(round(10.0 / self.update_s)) == 0:
+                out = self.fns["fatigue_del"]([self.hist], [1.0], 10.0, len(self.hist) * self.update_s)
+                self.del_MNm = float(np.ravel(out["DEL"])[0]) / 1e6
+        self.n += 1
+        L = self.loads
+        tip = L["defl"][-1]
+        v.update({"M_root": L["M_root"] / 1e6, "eps_cap": 1e6 * L["eps"], "tip_defl": tip,
+                  "clearance": self.fns["clearance0_m"] - tip, "DEL_root": self.del_MNm})
+        st["defl_m"] = L["defl"]
+        # the inset's profiles, rounded (kN/m, kN, MPa: the stream stays small)
+        st["bend"] = {"Fn": [round(x / 1e3, 3) for x in L["Fn"]], "V": [round(x / 1e3, 2) for x in L["V"]],
+                      "sig_up": [round(x / 1e6, 2) for x in L["sig_up"]],
+                      "sig_dn": [round(x / 1e6, 2) for x in L["sig_dn"]],
+                      "N_root_kN": round(L["N_ax"][0] / 1e3, 1)}
+        return st

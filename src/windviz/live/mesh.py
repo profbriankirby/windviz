@@ -187,6 +187,8 @@ def scene(d):
             "hub_height_m": d["hub_height_m"], "tower_top_m": z_top, "offshore": bool(d.get("offshore")),
             "ground_z_m": 0.0 if d.get("offshore") else float(d["tower"]["z_m"][0]),
             "meshes": meshes, "notes": d.get("notes", []), "section": section_at(d),
+            # the blade's root radius and length in the blade mesh (step 05 bends the mesh)
+            "blade_root_m": float(d["hub"]["diameter_m"] / 2), "blade_length_m": float(d["blade"]["z_m"][-1]),
             "facts": [["rotor diameter", "%.1f m" % (2 * R)], ["hub height", "%.1f m" % d["hub_height_m"]],
                       ["blades", "%d" % d["B"]], ["blade length", "%.1f m" % d["blade"]["z_m"][-1]],
                       ["precone / shaft tilt", "%.1f / %.1f deg" % (h["cone_deg"], h["tilt_deg"])]]}

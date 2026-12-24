@@ -30,6 +30,11 @@ Functions (each returns (result, None) or (None, why); none of them raises):
   section_tables(pkg, turbine, frac)  family T, bem_sections(rotor, U_m_s, Omega_rad_s, pitch_deg): YOUR
                                       BEM at the blade section nearest frac R, tabulated over tip-speed
                                       ratio and pitch, for the page's section inset
+  blade_structure(turbine)            the published blade's structure from the public visible cases of
+                                      families J and N: EI(s), cap depth h and modulus E, m(r), the
+                                      blade-and-tower geometry, cap strengths and safety factors
+  blade_functions(pkg, struct)        families I, J, N: your flap_moment, tip_deflection,
+                                      tip_clearance, fatigue_del and blade_modes, checked once
   controller(pkg, sheet, table)       family H, controller_params(sheet, table) and
                                       controller_step(state, meas, params): your whole controller
                                       (your E, F and G inside), checked on a few steps at rest
@@ -305,6 +310,7 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
         pitch = np.arange(-2.0, 31.01, 3.0) if pitch is None else np.asarray(pitch, float)
         keys = ("a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "Fn_N_m", "Ft_N_m")
         out = {q: np.zeros((lam.size, pitch.size)) for q in keys}
+        fn_all = np.zeros((lam.size, pitch.size, r.size))     # Fn' of every section (N/m)
         base = grading.resolve_inputs(dict(case["inputs"]), mod)     # the rotor (with its polars) read once
         for i, L in enumerate(lam):
             for j, b in enumerate(pitch):
@@ -314,8 +320,80 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
                     return None, "your bem_sections failed at lambda %g, pitch %g deg: %s: %s" % (L, b, type(e).__name__, e)
                 for q in keys:
                     out[q][i, j] = float(res[q][k])
+                fn_all[i, j, :] = np.asarray(res["Fn_N_m"], float)
         return {"r_m": float(r[k]), "lambda": lam, "pitch_deg": pitch, "a": out["a"], "ap": out["ap"],
                 "phi_deg": out["phi_deg"], "alpha_deg": out["alpha_deg"], "cl": out["cl"], "cd": out["cd"],
-                "fn": out["Fn_N_m"] / U_ref ** 2, "ft": out["Ft_N_m"] / U_ref ** 2}, None
+                "fn": out["Fn_N_m"] / U_ref ** 2, "ft": out["Ft_N_m"] / U_ref ** 2,
+                # every section (step 05): r (m), r_hub (m), Fn'/U_ref^2 of shape (lambda, pitch, section)
+                "r_all_m": r.tolist(), "r_hub_m": float(bl.get("r_hub", r[0])), "fn_all": fn_all / U_ref ** 2}, None
     except Exception as e:
         return None, "could not run your bem_sections (%s: %s)" % (type(e).__name__, e)
+
+
+def _case_inputs(letter, function, name_has):
+    """Inputs of the first visible case of family `letter` running `function` whose name contains
+    name_has (e.g. "IEA 15-MW"), or None."""
+    from windviz import cases
+    for v in cases.families()[letter]["versions"]:
+        for c in cases.visible(v):
+            if c["function"] == function and name_has in c.get("name", ""):
+                return c["inputs"]
+    return None
+
+
+def blade_structure(turbine):
+    """The published blade's structure for step 05, from the PUBLIC visible cases (no answers):
+      J tip_deflection   s (m from the root), EI (N m^2)
+      J stiffness_factor h (cap depth, m) at the same stations, E of the cap material (Pa)
+      J cap_thickness    cap strengths Xc, Xt (Pa), partial factor gamma_m, S-N slope m
+      J tip_clearance    blade length, hub radius, cone, tilt, overhang, prebend, hub height, tower
+      N blade_modes      r, m (kg/m), EI_flap, EI_edge (N m^2)
+      N section_properties  the laminate density (the densest material of the sample section)
+    Returns (dict, None) or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "blade loads need a published turbine"
+        td = _case_inputs("J", "tip_deflection", who)
+        sf = _case_inputs("J", "stiffness_factor", who)
+        ct = _case_inputs("J", "cap_thickness", who)
+        tc = _case_inputs("J", "tip_clearance", who)
+        bm = _case_inputs("N", "blade_modes", ": the " + who + "'s blade")   # not "a uniform beam as long as the ..."
+        if not all((td, sf, ct, tc, bm)):
+            return None, "the visible cases of J and N lack the %s's blade data" % who
+        # laminate density for the axial (centrifugal + gravity) stress: the densest material of the
+        # blade's sample section (N section_properties: the glass laminate, about 1850-1920 kg/m^3);
+        # 1900 kg/m^3 if that case is missing
+        sp = _case_inputs("N", "section_properties", who)
+        rho = float(max(sp["rho_kg_m3"])) if sp and sp.get("rho_kg_m3") else 1900.0
+        # mass per length at the structural stations (the N case is on its own stations s = r_m)
+        m_s = np.interp(td["s_m"], bm["r_m"], bm["m_kg_m"]).tolist()
+        return {"s_m": td["s_m"], "EI_Nm2": td["EI_Nm2"], "h_m": sf["h_m"], "E_Pa": sf["E_Pa"],
+                "Xc_Pa": ct["Xc_Pa"], "Xt_Pa": ct["Xt_Pa"], "gamma_m": ct["gamma_m"], "m_SN": 10.0,
+                "m_kg_m": m_s, "rho_lam_kg_m3": rho,
+                "clearance_inputs": tc, "modes_inputs": bm}, None
+    except Exception as e:
+        return None, "could not read the blade data (%s: %s)" % (type(e).__name__, e)
+
+
+def blade_functions(pkg, struct):
+    """Your functions for step 05, each checked once on the published blade:
+      J flap_moment(r_m, Fn_N_m, r_hub_m) -> M_Nm      J tip_deflection(s_m, EI_Nm2, M_Nm) -> delta_m
+      J tip_clearance(**geometry) -> clearance_m       I fatigue_del(histories, repeats, m, n_eq) -> DEL
+      N blade_modes(r_m, m_kg_m, EI_flap_Nm2, EI_edge_Nm2, n_modes) -> f_flap_Hz, f_edge_Hz
+    Returns ({"flap_moment", "tip_deflection", "fatigue_del", "clearance0_m", "f_flap_Hz",
+    "f_edge_Hz", "blade_mass_kg"}, None) or (None, why)."""
+    try:
+        J, I, N = _module(pkg, "J"), _module(pkg, "I"), _module(pkg, "N")
+        for mod, name, fn in ((J, "J", "flap_moment"), (J, "J", "tip_deflection"), (J, "J", "tip_clearance"),
+                              (I, "I", "fatigue_del"), (N, "N", "blade_modes")):
+            if mod is None or not callable(getattr(mod, fn, None)):
+                return None, "no %s (family %s) in your windpower folder" % (fn, name)
+        c0 = J.tip_clearance(**struct["clearance_inputs"])
+        md = N.blade_modes(**dict(struct["modes_inputs"], n_modes=2))
+        return {"flap_moment": J.flap_moment, "tip_deflection": J.tip_deflection, "fatigue_del": I.fatigue_del,
+                "clearance0_m": float(np.ravel(c0["clearance_m"])[0]),
+                "f_flap_Hz": [float(x) for x in md["f_flap_Hz"]], "f_edge_Hz": [float(x) for x in md["f_edge_Hz"]],
+                "blade_mass_kg": float(md["mass_kg"])}, None
+    except Exception as e:
+        return None, "could not run your blade functions (%s: %s)" % (type(e).__name__, e)

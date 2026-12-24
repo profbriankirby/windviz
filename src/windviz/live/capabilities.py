@@ -20,7 +20,11 @@ CAPABILITIES = [
     ("rotor_thrust", "C_T and the rotor thrust at that point from your performance tables", ["C", "T"], True),
     ("torque_control", "your torque law flying the rotor in turbulence, power out (pitch: your C schedule as a stand-in)", ["C", "E"], True),
     ("start_stop", "start-up and shut-down: your whole controller (torque, pitch, supervisor) in the course plant", ["E", "F", "G", "H"], True),
-    ("loads", "thrust, blade-root moment and strain, tower-top motion", ["I", "J", "N", "R"], False),
+    ("blade_loads", "blade loads, quasi-static: your BEM's loads along the span, your bending moment, cap strain, "
+                    "the blades drawn bent, tip-tower clearance, a running DEL, the blade's frequencies", ["T", "I", "J", "N"], True),
+    ("support_loads", "shaft, tower-top and tower loads, the tower drawn bent (quasi-static)", ["K", "L", "M"], False),
+    ("dynamics", "tower and blade vibration in time, Campbell crossings, imbalance", ["M", "N", "O", "P", "Q"], False),
+    ("tower_damping", "active tower damping on and off", ["R"], False),
     ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),
     ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),
     ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),

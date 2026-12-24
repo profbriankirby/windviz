@@ -389,3 +389,91 @@ def test_supervised_turbine_starts_runs_and_brakes(tmp_path):
                                     "def controller_step(state, meas, params):\n    raise ValueError('not yet')\n")
     src2, _, notes2, _ = live.make_source(d, sc, caps, str(bad), U=8.0)
     assert not isinstance(src2, sources.SupervisedTurbine) and any("not yet" in n for n in notes2)
+
+
+# ---------------------------------------------------------------------------
+# 7. Step 05: quasi-static blade loads around a running source (decision 9k)
+# ---------------------------------------------------------------------------
+class _SteadyRotor:
+    """A stand-in running source: steady wind 10 m/s, 10 rpm, pitch 0 (plumbing only)."""
+    dt_s, inputs, yaw0, R, rho, B = 0.05, [], 225.0, 60.0, 1.225, 3
+    channels = {"U": {"label": "wind", "sym": "U", "unit": "m/s", "family": None},
+                "rpm": {"label": "rotor speed", "sym": "Omega", "unit": "rpm", "family": None,
+                        "ref": {"value": 10.0, "label": "", "place": "title"}},
+                "lambda": {"label": "tip-speed ratio", "sym": "lambda", "unit": "", "family": None,
+                           "ref": {"value": 6.0, "label": "", "place": "title"}},
+                "tip_speed": {"label": "tip speed", "sym": "V_tip", "unit": "m/s", "family": None,
+                              "ref": {"value": 62.8, "label": "", "place": "title"}}}
+
+    def __init__(self):
+        self.t = 0.0
+
+    def step(self):
+        self.t += self.dt_s
+        return {"t_s": self.t, "psi_deg": 0.0, "omega_deg_s": -60.0, "pitch_deg": [0.0] * 3, "yaw_deg": 225.0,
+                "values": {"U": 10.0, "rpm": 10.0}}
+
+    def set(self, key, value):
+        pass
+
+    def reset(self):
+        self.t = 0.0
+
+
+def test_blade_loads_quasi_static():
+    """With a uniform Fn' and toy J functions (a uniform-load cantilever, NOT the course's method):
+    the moment, strain, deflection profile, clearance and running DEL are wired as documented."""
+    n, L, r_hub = 20, 58.0, 2.0
+    r = (r_hub + np.linspace(0.5, L - 0.5, n)).tolist()
+    s = np.linspace(0.0, L, 30)
+    geo = {"cone_deg": 0.0, "tilt_deg": 0.0, "overhang_m": 5.0, "prebend_m": 0.0, "z_hub_m": 90.0,
+           "tower_z": [0.0, 88.0], "tower_D": [6.0, 4.0]}
+    struct = {"s_m": s.tolist(), "EI_Nm2": [1e10] * 30, "h_m": [2.0] * 30, "E_Pa": 4e10,
+              "Xc_Pa": 6e8, "Xt_Pa": 9e8, "gamma_m": 1.5, "m_SN": 10.0, "m_kg_m": [100.0] * 30,
+              "rho_lam_kg_m3": 1900.0, "clearance_inputs": geo, "modes_inputs": {}}
+
+    def flap_moment(r_m, Fn_N_m, r_hub_m):            # toy: M(x) = integral_x^R Fn (r - x) dr, by sums
+        rr, F = np.asarray(r_m), np.asarray(Fn_N_m)
+        dr = np.gradient(rr)
+        M = [float(np.sum(F * dr * np.clip(rr - x, 0, None))) for x in [r_hub_m] + list(rr)]
+        return {"M_Nm": M}
+
+    def tip_deflection(s_m, EI_Nm2, M_Nm):            # toy: double integral of M/EI (trapezoids)
+        s_, k = np.asarray(s_m), np.asarray(M_Nm) / np.asarray(EI_Nm2)
+        th = np.concatenate([[0.0], np.cumsum(0.5 * (k[1:] + k[:-1]) * np.diff(s_))])
+        return {"delta_m": [float(np.sum(0.5 * (th[1:] + th[:-1]) * np.diff(s_)))]}
+
+    def fatigue_del(histories, repeats, m, n_eq):     # toy: (sum of ranges^m / n_eq)^(1/m) of successive samples
+        h = np.asarray(histories[0])
+        return {"DEL": [float((np.sum(np.abs(np.diff(h)) ** m) / n_eq) ** (1 / m))], "cycles": [len(h)]}
+
+    fns = {"flap_moment": flap_moment, "tip_deflection": tip_deflection, "fatigue_del": fatigue_del,
+           "clearance0_m": 10.0, "f_flap_Hz": [0.7], "f_edge_Hz": [1.0], "blade_mass_kg": 2e4}
+    bem = {"lambda": [1.0, 12.0], "pitch_deg": [0.0, 30.0], "fn_all": np.full((2, 2, n), 30.0),
+           "r_all_m": r, "r_hub_m": r_hub}               # Fn' = 30 U^2 N/m everywhere
+    src = sources.BladeLoads(_SteadyRotor(), struct, fns, bem)
+    st = src.step()
+    v = st["values"]
+    M0 = flap_moment(r, [3000.0] * n, r_hub)["M_Nm"][0]
+    assert v["M_root"] == pytest.approx(M0 / 1e6)
+    assert v["eps_cap"] == pytest.approx(1e6 * M0 * 1.0 / 1e10, rel=1e-6)      # largest at the root
+    d = st["defl_m"]
+    assert len(d) == len(src.DISP) and all(b >= a for a, b in zip(d, d[1:]))  # grows toward the tip
+    assert v["tip_defl"] == pytest.approx(d[-1]) and v["clearance"] == pytest.approx(10.0 - d[-1])
+    assert src.channels["eps_cap"]["ref"]["value"] == pytest.approx(1e6 * 6e8 / (1.5 * 4e10))
+    # the bending inset's profiles (beam statics, sources.BladeLoads header)
+    p = st["bend"]
+    V0 = 3000.0 * (r[-1] - r[0]) + 0.5 * 3000.0 * (60.0 - r[-1])     # Fn' falls linearly to zero at R = 60 m
+    assert p["V"][0] == pytest.approx(V0 / 1e3, abs=0.01) and len(p["V"]) == n
+    assert all(b <= a for a, b in zip(p["V"], p["V"][1:]))            # shear falls toward the tip
+    Om = 10.0 * np.pi / 30.0                                          # centrifugal (linear in s: exact) + gravity
+    N0 = 100.0 * (Om ** 2 * (r_hub * L + L ** 2 / 2) + 9.81 * L)
+    assert p["N_root_kN"] == pytest.approx(N0 / 1e3, abs=0.1)
+    up, dn = np.array(p["sig_up"]), np.array(p["sig_dn"])
+    assert 0.5 * (up[0] + dn[0]) == pytest.approx(N0 * 1900.0 / 100.0 / 1e6, abs=0.01)   # axial: N rho / m
+    assert 0.5 * (up[0] - dn[0]) == pytest.approx(4e10 * M0 * 1.0 / 1e10 / 1e6, rel=1e-3)  # bending: E M h / (2 EI)
+    bs = src.bend_setup()
+    assert bs["allow_t_MPa"] == pytest.approx(600.0) and bs["V_kN"] > 0 and len(bs["s_sec_m"]) == n
+    for _ in range(int(12.0 / src.dt_s)):
+        v = src.step()["values"]
+    assert v["DEL_root"] == 0.0                         # a steady moment has no cycles

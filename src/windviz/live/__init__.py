@@ -66,9 +66,34 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
         out[0].package_path = student.find(package)
     except Exception:
         out[0].package_path = None
+    top = 99 if step is None else int(step)
+    if (top >= 5 and "blade_loads" in caps["on"] and out[0].package_path is not None
+            and isinstance(out[0], (sources.TorqueLoop, sources.SupervisedTurbine))):
+        wrapped, why = _blade_loads(out[0], d, log or (lambda s: None))
+        if wrapped is None:
+            out[2].append(why + ": blade loads not shown")
+        else:
+            out = (wrapped, out[1], out[2], out[3].replace("(build-up step 04)", "with your blade loads (build-up step 05)")
+                   .replace("(build-up step 03)", "with your blade loads (build-up step 05)"))
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
+
+
+def _blade_loads(src, d, say):
+    """Step 05: wrap a running source with your blade loads (sources.BladeLoads), or (None, why)."""
+    pkg = src.package_path
+    struct, why = homework.blade_structure(d["name"])
+    if struct is None:
+        return None, why
+    fns, why = homework.blade_functions(pkg, struct)
+    if fns is None:
+        return None, why
+    say("running your bem_sections (family T) on a grid of tip-speed ratio and pitch, every section")
+    bem, why = homework.section_tables(pkg, d["name"])
+    if bem is None:
+        return None, why
+    return sources.BladeLoads(src, struct, fns, bem), None
 
 
 def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
@@ -232,6 +257,8 @@ def _supervised(pkg, d, R, B, caps, U, yaw_deg, say):
 
 FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (family C)",
                  "E": "your torque law (family E)", "H": "your controller (family H: E, F, G inside)",
+                 "I": "your design loads (family I)", "J": "your blade sizing (family J)",
+                 "N": "your blade modes (family N)",
                  "T": "your performance tables (family T)"}
 
 
@@ -244,20 +271,26 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
         bem = None
         pkg = getattr(src, "package_path", None)
         if pkg is not None and "T" in getattr(src, "passed", []) and getattr(src, "turbine_name", None) in homework.TURBINES:
-            print("Running your bem_sections (family T) on a grid of tip-speed ratio and pitch for the section inset ...")
-            bem, why = homework.section_tables(pkg, src.turbine_name)
+            bem = getattr(src, "bem_tables", None)            # step 05 has run them already
+            if bem is None:
+                print("Running your bem_sections (family T) on a grid of tip-speed ratio and pitch for the section inset ...")
+                bem, why = homework.section_tables(pkg, src.turbine_name)
             if bem is None:
                 print("Note: %s; the inset uses the momentum estimate." % why)
         sources.add_section(src, bem)
     eng = engine.Engine(src, speed=speed)
     # the time charts' first signals (the page fills up to 8 from the rest)
-    first = [k for k in ("U", "power_MW", "rpm", "pitch", "Cp", "thrust_kN", "lambda", "region", "mode")
-             if k in src.channels]
+    order = ("U", "power_MW", "rpm", "pitch", "Cp", "thrust_kN", "lambda", "region", "mode")
+    if isinstance(src, sources.BladeLoads):    # step 05: the blade loads first
+        order = ("U", "power_MW", "rpm", "pitch", "M_root", "tip_defl", "clearance", "eps_cap", "DEL_root")
+    first = [k for k in order if k in src.channels]
 
     def setup():
         return {"channels": src.channels, "inputs": src.inputs, "capabilities": caps, "xy": list(xy),
                 "families": FAMILY_LABELS, "source": label, "yaw0_deg": src.yaw0, "plot_first": first,
                 "groups": getattr(src, "groups", {}),
+                "bend": (dict(src.bend_setup(), fracs=src.DISP, root_m=sc["blade_root_m"], length_m=sc["blade_length_m"])
+                         if isinstance(src, sources.BladeLoads) else None),
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)
 

@@ -30,7 +30,10 @@ const DEG = Math.PI / 180;
 // Greek letters for signal symbols written in ASCII (e.g. "Omega", "psi_1", "V_tip", "C_P")
 const GREEK = { Omega: 'Ω', omega: 'ω', psi: 'ψ', lambda: 'λ', beta: 'β',
                 theta: 'θ', gamma: 'γ', alpha: 'α', rho: 'ρ', sigma: 'σ',
-                epsilon: 'ε', tau: 'τ', phi: 'φ', Delta: 'Δ', eta: 'η' };
+                epsilon: 'ε', tau: 'τ', phi: 'φ', Delta: 'Δ', delta: 'δ', eta: 'η' };
+// units written in ASCII in the sources, shown with symbols on the page
+const UNITS = { microstrain: 'με' };
+const unitText = (u) => UNITS[u] || u;
 function symbolParts(sym) {            // "V_tip" -> ["V", "tip"]
   if (!sym) return ['', ''];
   const i = sym.indexOf('_');
@@ -55,7 +58,7 @@ function drawLabel(g, x, y, label, sym, unit, size = 12) {
     g.font = 'italic ' + size + 'px Georgia'; g.fillText(a, x, y); x += g.measureText(a).width;
     if (b) { g.font = (size - 3) + 'px Georgia'; g.fillText(b, x, y + 3); x += g.measureText(b).width + 2; }
   }
-  if (unit) { g.font = size + 'px Georgia'; g.fillText(' [' + unit + ']', x, y); x += g.measureText(' [' + unit + ']').width; }
+  if (unit) { unit = unitText(unit); g.font = size + 'px Georgia'; g.fillText(' [' + unit + ']', x, y); x += g.measureText(' [' + unit + ']').width; }
   return x;
 }
 function fmt(v) {
@@ -164,6 +167,7 @@ function buildTurbine(sc) {
   T.rotor.add(new THREE.Mesh(geometry(m.hub), material(0xd6d9dc)));
   T.rotor.add(T.spin);
   const bladeGeo = geometry(m.blade);
+  T.bladeGeo = bladeGeo;                                  // shared by the blades: bent once (step 05)
   const bladeMat = material(0xf7f7f2);
   for (let k = 0; k < sc.B; k++) {
     const az = new THREE.Group(); az.rotation.x = -2 * Math.PI * k / sc.B;
@@ -245,9 +249,7 @@ function resize() {
   const w = view.clientWidth, h = view.clientHeight;
   if (w < 2 || h < 2) return;
   K = Math.max(0.8, Math.min(3.0, h / 510));
-  const ins = $('inset');
-  ins.style.width = Math.round(250 * K) + 'px'; ins.style.height = Math.round(320 * K) + 'px';
-  ins.style.bottom = Math.round(76 * K) + 'px';
+  sizeInset();
   $('compass').style.width = $('compass').style.height = Math.round(96 * K) + 'px';
   $('overlay').style.fontSize = (16.2 * K).toFixed(1) + 'px';
   renderer.setSize(w, h);
@@ -387,7 +389,44 @@ function arrow(g, x0, y0, x1, y1, col, wdt, label, side = 1) {
     g.fillText(label, (x0 + x1) / 2 - side * uy * off, (y0 + y1) / 2 - side * ux * off + 4);
   }
 }
+// The inset selector (step 05 on): 'aero' (the section at 2/3 R) or 'bend' (blade 1 as a beam).
+// The choice is remembered by the browser; the bending view is offered only when the source sends
+// blade loads (setup.bend), so earlier steps show the aerodynamic view alone.
+let insetMode = new URLSearchParams(location.search).get('inset') || localStorage.getItem('windviz.inset') || 'aero';   // ?inset=bend also works
+function sizeInset() {
+  // aerodynamics: one inset at the lower right.  Bending: the blade at the LOWER LEFT (#inset2) and
+  // the narrow stress and shear panels at the LOWER RIGHT (#inset), both the same height so their
+  // height axes line up, clear of the turbine in the middle.  The selector sits under the right one.
+  const ins = $('inset'), ins2 = $('inset2'), bend = !!(insetMode === 'bend' && setup && setup.bend);
+  // height: at most 330 px, and short enough to stay below the readout at the top left
+  const up = 104, w = 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
+  ins.style.width = Math.round(w * K) + 'px'; ins.style.height = Math.round(h * K) + 'px';
+  ins.style.bottom = Math.round(up * K) + 'px';
+  ins2.style.width = Math.round(175 * K) + 'px'; ins2.style.height = Math.round(h * K) + 'px';
+  ins2.style.bottom = Math.round(up * K) + 'px';
+  if (!bend) ins2.hidden = true;
+  const sel = $('insetsel');
+  sel.style.right = '8px'; sel.style.bottom = Math.round((up - 26) * K) + 'px';
+  sel.style.fontSize = (13 * K).toFixed(1) + 'px';
+  ins.title = bend ? 'blade 1: spar-cap stress of the downwind face and shear force along the span'
+                   : 'the blade section at 2/3 R, seen from the tip: velocities and forces';
+}
+document.querySelectorAll('#insetsel button').forEach((bt) => {
+  bt.onclick = () => { insetMode = bt.dataset.inset; localStorage.setItem('windviz.inset', insetMode); sizeInset(); };
+});
 function drawInset() {
+  const sel = $('insetsel'), offer = !!(setup && setup.bend && setup.section);
+  sel.hidden = !offer || !last;
+  sel.querySelectorAll('button').forEach((bt) => {
+    bt.classList.toggle('on', bt.dataset.inset === (offer ? insetMode : 'aero'));
+    bt.style.fontSize = 'inherit';
+  });
+  if (offer && insetMode === 'bend' && last && last.state.bend) {
+    if (!$('inset').dataset.bend) { $('inset').dataset.bend = '1'; sizeInset(); }
+    return drawBend();
+  }
+  if ($('inset').dataset.bend) { delete $('inset').dataset.bend; sizeInset(); }
+  $('inset2').hidden = true;
   const sec = setup && setup.section, cv = $('inset');
   if (!sec || !last) { cv.hidden = true; return; }
   cv.hidden = false;
@@ -452,6 +491,155 @@ function drawInset() {
   g.fillText('U\u1d63\u2091\u2097 ' + fmt(v.W_sec || 0) + ' m/s', W - 6 * K, H - 6 * K);
 }
 
+// ---------------------------------------------------------------------------
+// The blade-bending inset (step 05): blade 1 drawn pointing straight down, seen from the side (wind
+// from the left, the tower to its right), at TRUE scale -- the hub, cone k and shaft tilt tau
+// (together they turn the blade upwind by k + tau), the prebend (only the tip value is published:
+// drawn as prebend (s/L)^2, an assumed shape), the undeflected blade dashed, the bent blade solid
+// (your tip_deflection at setup.bend.fracs), your BEM's loads Fn' as arrows, the root's shear
+// force and moment, and the tip-tower clearance (your tip_clearance minus the tip deflection).
+// Beside it, on the same height axis: the spar-cap stress of the two faces (bending +/- E M h/(2EI)
+// plus the axial stress of centrifugal force and gravity) and the shear force V(r).  Every
+// scale is fixed (1.6 x the design point's largest values), so the curves grow and shrink.
+// ---------------------------------------------------------------------------
+function drawBend() {
+  const b = setup.bend, st = last.state, p = st.bend, v = st.values;
+  const prep = (cv) => {
+    cv.hidden = false;
+    const s = devicePixelRatio, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * s) || cv.height !== Math.round(H * s)) { cv.width = Math.round(W * s); cv.height = Math.round(H * s); }
+    const g = cv.getContext('2d');
+    g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
+    return [g, W, H];
+  };
+  const [g2, W2, H] = prep($('inset2')), [g, W] = prep($('inset'));
+  const top = 66 * K, bot = 44 * K, pad = 6 * K;                     // the same rows in both canvases
+  // geometry (m), hub at the origin, x downwind, z up.  Blade axis b and flap normal n (downwind):
+  const ang = (b.cone_deg + b.tilt_deg) * DEG;
+  const bx = -Math.sin(ang), bz = -Math.cos(ang), nx = Math.cos(ang), nz = -Math.sin(ang);
+  const L = b.L_m, rh = b.r_hub_m;
+  const pb = (sm) => b.prebend_m * (sm / L) * (sm / L);                 // prebend (upwind), assumed shape
+  const P0 = (sm) => [(rh + sm) * bx - pb(sm) * nx, (rh + sm) * bz - pb(sm) * nz];   // undeflected
+  const fr = [0].concat(b.fracs), dv = [0].concat(st.defl_m || b.fracs.map(() => 0));
+  const delta = (sm) => {                                                // deflection at sm (m)
+    const f = sm / L; let k = 1;
+    while (k < fr.length - 1 && fr[k] < f) k++;
+    const w = Math.max(0, Math.min(1, (f - fr[k - 1]) / (fr[k] - fr[k - 1])));
+    return dv[k - 1] + w * (dv[k] - dv[k - 1]);
+  };
+  const P = (sm) => { const q = P0(sm), d = delta(sm); return [q[0] + d * nx, q[1] + d * nz]; };
+  // the tower's diameter at height z (m from the hub)
+  const tz = b.tower_z.map((z) => z - b.z_hub_m);
+  const towerD = (z) => {
+    if (z <= tz[0]) return b.tower_D[0];
+    for (let i = 1; i < tz.length; i++) if (z <= tz[i]) return b.tower_D[i - 1] + (z - tz[i - 1]) / (tz[i] - tz[i - 1]) * (b.tower_D[i] - b.tower_D[i - 1]);
+    return b.tower_D[b.tower_D.length - 1];
+  };
+  // true scale: one px/m both ways, as large as the left canvas allows; the right canvas uses the
+  // same height map, so a station of the stress curves sits level with it on the blade
+  const zmin = (rh + L) * bz - 3, zmax = 4;
+  const xmin = Math.min((rh + L) * bx - b.prebend_m - 3, -6), xmax = b.overhang_m + 0.5 * Math.max(...b.tower_D) + 2;
+  const k = Math.min((H - top - bot) / (zmax - zmin), (W2 - 2 * pad) / (xmax - xmin));
+  const X = (x) => pad + (x - xmin) * k, Y = (z) => top + (zmax - z) * k;
+  const yb = Y(zmin);                                                    // bottom of the drawing
+  // ---- left canvas: the blade ----
+  const lines = (gg, rows, x0) => rows.forEach(([txt, col, fs], i) => {
+    gg.fillStyle = col; gg.font = font(fs * K); gg.textAlign = 'left'; gg.fillText(txt, x0, (14 + 13 * i) * K);
+  });
+  lines(g2, [['blade 1, pointing down', '#34495e', 10.5], ['side view, true scale, wind \u2192', '#6b7782', 8.5],
+             ['cone ' + fmt(b.cone_deg) + '\u00b0 + tilt ' + fmt(b.tilt_deg) + '\u00b0', '#6b7782', 8.5],
+             [b.prebend_m ? 'prebend ' + fmt(b.prebend_m) + ' m, shape assumed' : 'no prebend', '#6b7782', 8.5]], 6 * K);
+  g2.strokeStyle = '#95a5a6'; g2.lineWidth = 1.2 * K; g2.fillStyle = '#ecf0f1';
+  const zs = []; for (let z = Math.max(zmin, tz[0]); z <= Math.min(tz[tz.length - 1], zmax); z += 1) zs.push(z);
+  if (zs.length > 1) {                                                   // the tower
+    g2.beginPath();
+    zs.forEach((z, i) => { const xx = X(b.overhang_m - towerD(z) / 2), yy = Y(z); i ? g2.lineTo(xx, yy) : g2.moveTo(xx, yy); });
+    zs.slice().reverse().forEach((z) => g2.lineTo(X(b.overhang_m + towerD(z) / 2), Y(z)));
+    g2.closePath(); g2.fill(); g2.stroke();
+  }
+  g2.beginPath(); g2.moveTo(X(0), Y(0)); g2.lineTo(X(b.overhang_m), Y(0)); g2.stroke();   // shaft
+  g2.fillStyle = '#5d6d7e'; g2.beginPath(); g2.arc(X(0), Y(0), 3.5 * K, 0, 2 * Math.PI); g2.fill();
+  const N = 40, sm = Array.from({ length: N + 1 }, (_, i) => i * L / N);
+  g2.save(); g2.setLineDash([4 * K, 3 * K]); g2.strokeStyle = '#95a5a6'; g2.lineWidth = 1.2 * K;
+  g2.beginPath(); sm.forEach((q, i) => { const [x, z] = P0(q); i ? g2.lineTo(X(x), Y(z)) : g2.moveTo(X(x), Y(z)); }); g2.stroke(); g2.restore();
+  g2.strokeStyle = '#2c3e50'; g2.lineWidth = 3 * K;
+  g2.beginPath(); g2.moveTo(X(0), Y(0)); g2.lineTo(X(rh * bx), Y(rh * bz));
+  sm.forEach((q) => { const [x, z] = P(q); g2.lineTo(X(x), Y(z)); }); g2.stroke();
+  const ss = b.s_sec_m, step = ss.length > 24 ? 2 : 1, kf = 0.30 * W2 / b.Fn_kN_m;   // the loads Fn'
+  for (let i = 0; i < ss.length; i += step) {
+    const [x, z] = P(ss[i]), Lp = p.Fn[i] * kf;
+    if (Lp > 2) arrow(g2, X(x) - Lp * nx, Y(z) + Lp * nz, X(x), Y(z), '#e67e22', 1.1, '', 1);
+  }
+  const [rx, rz] = P(0), Vs = 0.30 * W2 * p.V[0] / b.V_kN;              // root shear force and moment
+  arrow(g2, X(rx), Y(rz), X(rx) - Vs * nx, Y(rz) + Vs * nz, '#16a085', 2.2, '', 1);
+  g2.strokeStyle = '#8e44ad'; g2.lineWidth = 1.8 * K;
+  g2.beginPath(); g2.arc(X(rx), Y(rz), 10 * K, -0.2 * Math.PI, 0.9 * Math.PI); g2.stroke();
+  const [tx, tzp] = P(L), xt = b.overhang_m - towerD(tzp) / 2, c = v.clearance;   // tip-tower clearance
+  g2.strokeStyle = c < 0.3 * b.clearance0_m ? '#c0392b' : '#27ae60'; g2.lineWidth = 1.6 * K;
+  g2.beginPath(); g2.moveTo(X(tx), Y(tzp)); g2.lineTo(X(xt), Y(tzp)); g2.stroke();
+  g2.font = font(8.5 * K); g2.textAlign = 'left';
+  g2.fillStyle = g2.strokeStyle; g2.fillText('clearance ' + fmt(c) + ' m', 6 * K, yb + 14 * K);
+  g2.fillStyle = '#16a085'; g2.fillText('root V ' + fmt(p.V[0]) + ' kN', 6 * K, yb + 27 * K);
+  g2.fillStyle = '#8e44ad'; g2.fillText('root M ' + fmt(v.M_root) + ' MN\u00b7m', 6 * K, yb + 40 * K);
+  // ---- right canvas: the downwind cap's stress and the shear force, on the blade's height map ----
+  const ys = b.s_m.map((q) => Y(P0(q)[1])), yv = ss.map((q) => Y(P0(q)[1]));
+  const wsig = 0.52 * (W - 3 * pad), wv = W - 3 * pad - wsig, x1 = pad, x2 = x1 + wsig + pad;
+  const panel = (x0, w, lo, hi, ticks, t1, t2) => {
+    const XP = (val) => x0 + (val - lo) / (hi - lo) * w;
+    g.strokeStyle = '#c8d0d8'; g.lineWidth = 1; g.strokeRect(x0, top, w, yb - top);
+    g.textAlign = 'left'; g.fillStyle = '#34495e'; g.font = font(10 * K); g.fillText(t1, x0, top - 22 * K);
+    g.fillStyle = '#6b7782'; g.font = font(8.5 * K); g.fillText(t2, x0, top - 8 * K);
+    ticks.forEach((val, i) => {
+      g.textAlign = i === 0 ? 'left' : i === ticks.length - 1 ? 'right' : 'center';
+      g.fillText(fmtTick(+val.toPrecision(2)), XP(val), yb + 12 * K);
+    });
+    if (lo < 0 && hi > 0) { g.strokeStyle = '#95a5a6'; g.beginPath(); g.moveTo(XP(0), top); g.lineTo(XP(0), yb); g.stroke(); }
+    return (val) => Math.max(x0, Math.min(x0 + w, XP(val)));          // clipped to the panel
+  };
+  const line = (XP, xs, yy, col) => {
+    g.strokeStyle = col; g.lineWidth = 1.8 * K; g.beginPath();
+    xs.forEach((val, i) => (i ? g.lineTo(XP(val), yy[i]) : g.moveTo(XP(val), yy[i])));
+    g.stroke();
+  };
+  // downwind face: bending compression plus the (small) axial tension; the allowable -Xc/gamma_m
+  const S = b.sig_MPa, XS = panel(x1, wsig, -S, 0.2 * S, [-S, 0], 'cap stress \u03c3', 'downwind face [MPa]');
+  if (b.allow_c_MPa <= S) {
+    g.save(); g.setLineDash([4 * K, 3 * K]); g.strokeStyle = '#2471a3'; g.lineWidth = 1 * K;
+    g.beginPath(); g.moveTo(XS(-b.allow_c_MPa), top); g.lineTo(XS(-b.allow_c_MPa), yb); g.stroke(); g.restore();
+  }
+  line(XS, p.sig_dn, ys, '#2471a3');
+  const XV = panel(x2, wv, 0, b.V_kN, [0, b.V_kN], 'shear force V', '[kN]');
+  line(XV, p.V, yv, '#16a085');
+  g.font = font(8.5 * K); g.textAlign = 'left'; g.fillStyle = '#6b7782';
+  g.fillText('allowable \u2212' + fmt(b.allow_c_MPa) + ' MPa' + (b.allow_c_MPa > S ? ' (off scale)' : ' (dashed)'), x1, yb + 27 * K);
+  g.fillText('axial force at root ' + fmt(p.N_root_kN) + ' kN', x1, yb + 40 * K);
+}
+
+// ---------------------------------------------------------------------------
+// Bending blades (step 05): the source sends the flapwise deflection delta at fractions of the
+// blade length (setup.bend.fracs; state.defl_m, quasi-static: your tip_deflection); each vertex of
+// the blade mesh moves along the blade's flap axis (blade frame x) by delta interpolated at its
+// span position.  The three blades share the mesh, so they bend alike.
+// ---------------------------------------------------------------------------
+let bendOrig = null, bendLast = null;
+function updateBend(defl) {
+  const b = setup && setup.bend;
+  if (!b || !defl || !T.bladeGeo || defl === bendLast) return;
+  bendLast = defl;
+  const pos = T.bladeGeo.attributes.position;
+  if (!bendOrig) bendOrig = Float32Array.from(pos.array);
+  const fr = [0].concat(b.fracs), dv = [0].concat(defl);
+  for (let i = 0; i < pos.count; i++) {
+    const f = (bendOrig[3 * i + 2] - b.root_m) / b.length_m;
+    let k = 1;
+    while (k < fr.length - 1 && fr[k] < f) k++;
+    const w = Math.max(0, Math.min(1, (f - fr[k - 1]) / (fr[k] - fr[k - 1])));
+    pos.array[3 * i] = bendOrig[3 * i] + dv[k - 1] + w * (dv[k] - dv[k - 1]);
+  }
+  pos.needsUpdate = true;
+  T.bladeGeo.computeBoundingSphere();
+}
+
 let psiDraw = 90, lastAnim = performance.now();   // drawn azimuth of blade 1 (deg)
 function animate() {
   requestAnimationFrame(animate);
@@ -473,6 +661,7 @@ function animate() {
     }
     T.spin.rotation.x = (90 - psiDraw) * DEG;
     updatePowerFlow(running ? wallDt : 0, st.values.power_MW);
+    updateBend(st.defl_m);
     T.yaw.rotation.z = heading(yawNow);
     st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -p * DEG; });
     const v = st.values;
@@ -531,7 +720,7 @@ function buildSidebar() {
       rows.push('<div class="fam">' + (setup.families && setup.families[fam] ? setup.families[fam] : fam) + '</div>');
     }
     rows.push('<div class="chanrow"><label><input type="checkbox" data-chan="' + k + '"> ' + c.label + ' ' + symbolHTML(c.sym) +
-      '</label><span class="val" data-val="' + k + '">-</span><span class="unit">' + c.unit + '</span></div>');
+      '</label><span class="val" data-val="' + k + '">-</span><span class="unit">' + unitText(c.unit) + '</span></div>');
   }
   $('channels').innerHTML = rows.join('');
   document.querySelectorAll('[data-chan]').forEach((cb) => cb.onchange = () => chooseChart(cb));
