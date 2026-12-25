@@ -6,3 +6,4 @@ tests/reports/
 *conflicted copy*
 *.egg-info/
 .windviz_cache.json
+steps/local_packages.json

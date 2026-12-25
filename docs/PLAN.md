@@ -33,6 +33,7 @@
 | 9q | Step 08's wave preset (2026-12-25, user request): offshore turbines get a sea at 90 deg to the wind, module windviz.live.waves (JONSWAP spectrum DNV-RP-C205, Airy kinematics with the finite-depth dispersion relation, Morison inertia force Cm = 2 on the pile; drag left out, KC ~ 1), weighted by the side-side shape into one generalized force added to step 07b's F_ss; the same model as turbine_dynamics step 10h (tdyn.control.tower_damping.wave_force_ss).  The shape comes from the STUDENT's family-M eb_element and assemble on family O's public monopile case (mudline -30 m, foundation springs), as the unit-top-force deflection scaled to 1 at the top (homework.wave_shape); it matches tdyn's mode shape within 3 % at the waterline (0.0282 vs 0.0289) and the force std 16.0 vs 16.4 kN (Hs 2.5 m, Tp 7 s).  No course family grades wave loads, so the model may live in public windviz.  One WaveForcing object is shared by the damped turbine and its twin (same sea).  Sliders Hs (0-5 m) and Tp (4-14 s) only offshore; channels eta (+/-3 m) and F_wave (symmetric fixed scale); the page opens on eta, x_ss, F_wave, dQ, x_fa and DEL_ss when a sea is set.  live.js: a channel's 'min' now fixes the lower limit.  Build-up 08: SCENE = 'waves' (IEA 15-MW, 14 m/s, Hs 2.5 m, Tp 7 s; switches from an onshore turbine with a note).  Result (2 min): side-side sway std 0.039 vs 0.087 m twin, side-side DEL ratio 0.52 (step 10h: 58 -> 26 MN m, 0.45); fore-aft DEL ratio 1.18 (notch); power std 0.37 vs 0.08 MW (the torque damper's cost).  Side-side period 5.73 s, sea peak 7 s: near resonance, where damping pays. |
 | 9r | Step 08 resonance scenes (user, 2026-12-25: resonance from the pitch loop or the rotor speed). `homework.turbine_sheet(pkg, turbine, changes)` replaces GIVEN sheet values ({'section.key': value}, KeyError on a typo) before the student's functions read them; `make_source(..., sheet_changes=)` passes them to steps 03-08; the student's code is untouched. SPEED: rotor_speed_ref = 2 pi f_ss (sheet tower block) x RATIO_1P, torque-law Omega_rated in the same ratio, k = P_mech / Omega_rated^3 (region 2 still ends at rated power; it runs above lambda*), residual imbalance 0.5 %: IEA 15-MW 7.56 -> 10.44 rpm (tip 96 -> 132 m/s), 1P 0.1744 Hz on f_ss 0.1746 Hz; 14 m/s: side-side std 0.160 m twin vs 0.048 m damped, DEL ratio 0.29, power std 0.65 MW. PITCH: a live slider w_n (0.05-1.5 rad/s) reruns the student's controller_params on the changed sheet (`remake_controller`) and gives the same (step, params) to both turbines, each keeping its own state. 16 m/s, dampers off: fore-aft std 0.068 m at w_n 0.2, 0.15-0.26 m at 0.75, pitch-rate-limited collapse (power std 6-7 MW) at 0.8-1.1 rad/s (fore-aft mode 1.11 rad/s): negative aerodynamic damping from a loop that holds the torque against the tower's motion (Jonkman 2007; ROSCO keeps w_n below the tower mode). With a fast loop the student's notch (phase lag) and fore-aft damper make it worse (the damped turbine trips or reaches 0.41 m at w_n 0.75), so the scene opens with them off; family Q's expected aero damping (fixed pitch) cannot see the loop. Rated speed is a script parameter, not a slider (chart scales follow the sheet at build). |
 | 6 | Cases with a whole-turbine simulation (family H's closed loop) are run through the course's simulation module, vendored from the courseware (tools/vendor_course.py -> windviz.course); a family passes when every closed-loop case earns full marks | The dashboard needs the student's controller in the loop |
+| 9s | The build-up steps move into windviz as `steps/` (user, 2026-12-25: "put steps in windviz, one windviz"); one windviz, no per-step releases; the course block diagram highlights what each step adds and links to it. Plan: section 'Steps in windviz and the course map' below | A step script and the windviz it drives change together, so one repository keeps them matched; one clone, one README, one set of links for students |
 
 ## Layout
 
@@ -54,6 +55,81 @@
       data/             families.json, cases/, turbines/
     tools/freeze_cases.py   copies the courseware's visible cases into data/cases (instructor)
     tools/export_turbines.py  published turbine geometry (windIO) into data/turbines (instructor)
+
+## Steps in windviz and the course map (plan, 2026-12-25; part 1 done 2026-12-25)
+
+Goal: the build-up scripts (01-08 now, 09-11 later) live in the public windviz repository as
+`steps/`, and the course block diagram (courseware `1_edit/00_course_map.yaml`, drawn by
+`3_support/scripts/build_course_map.py`) shows, for each step, which blocks and signals it brings
+to life, with links from the diagram to the step and back.
+
+1. Move the scripts (windviz)
+   - Copy windviz_buildup's committed scripts and README into `windviz/steps/` (01_spinning_turbine.py
+     ... 08_active_tower_damping.py, README.md).  windviz_buildup is then frozen: its history stays
+     in the local repository, its README points to windviz/steps.  (A history-preserving merge is
+     possible but not planned.)
+   - Instructor package folders leave the scripts entirely: with `PACKAGE = None` a step looks for
+     its package in (a) the environment variable WINDPOWER_PACKAGE, (b) a gitignored
+     `steps/local_packages.json` ({"05": "C:/.../through_N", ...}), (c) the current folder, as
+     `student.find` does.  This replaces the uncommitted PACKAGE lines and the hash-object commits
+     (memory buildup-package-path to be updated).
+   - Each script gets a small STEP block at the top: number, title, the families that unlock it
+     (read from windviz's family table, not repeated by hand), one line on what to watch for.
+   - DONE 2026-12-25 (simpler than the STEP block): the step number is the file name's prefix;
+     `windviz.live.steps.STEPS` gives each step's title and the capability keys it adds, and the
+     families come from those capabilities (one source).  `steps.package_for(__file__, PACKAGE)`
+     returns (folder, where): PACKAGE, WINDPOWER_PATH, steps/local_packages.json (gitignored), else
+     none -- with none the step runs and shows what needs no homework (decision 9a), rather than
+     failing.  tests/unit/test_steps.py parses every script (PACKAGE = None, the lookup call, known
+     step and capabilities, no instructor-only words) and checks the lookup order.  Step 05 ran
+     from windviz/steps on the package found through local_packages.json.
+
+2. Public-repository checks before the first push of steps/
+   - No graded homework physics.  Scanned 2026-12-25 with grep: the only computed physics is step 08's
+     speed scene, k = P_mech / Omega_rated^3.  Family E takes k as a given input (its graded
+     functions are generator_torque, torque_step, torque_controller), so this is a scene choice, not
+     an answer; it stays, commented as such.  Recheck every new step the same way.
+   - No instructor-only material: no names of make_student_package or its folders, no courseware
+     internal paths, no solution or hostile-sample names.  windviz_buildup's history was checked
+     2026-12-25: no committed PACKAGE path.
+   - pyflakes clean; a unit test imports each step script with PACKAGE = None and checks that its
+     STEP block names known families and that it fails with a clear message when no package is found
+     (no server, no browser in tests).
+
+3. The mapping as data (courseware, course_map.yaml)
+   - A new top-level section `windviz_steps:` with one entry per step:
+     `"05": {title, script: steps/05_blade_loads.py, blocks: [...], signals: [...]}`.
+   - blocks default to every block whose families intersect the step's families (step 05: T, I, J, N
+     -> aero, lwind, dload, bstr, vib); `blocks:` and `signals:` in the entry add or remove
+     (`-id`) where the default is wrong.  A signal is highlighted when both its ends are.
+   - The step's families come from windviz's family table (one source); build_course_map.py reads
+     it from the installed windviz, or from a frozen copy if windviz is not installed.
+
+4. The highlighted diagrams (courseware, build_course_map.py)
+   - `--step NN` draws the same diagram with this step's blocks and signals in color, the blocks of
+     earlier steps in a light tint, the rest gray; without --step, today's diagram plus a small
+     "viz NN" badge on each block that a step uses (the badge links to the step's page).
+   - Outputs: site/course_map/step_NN.svg and dist/course_map/step_NN.svg; ASCII labels as now.
+
+5. The step pages (courseware practice site)
+   - site/windviz/step_NN/index.html: the highlighted diagram, what the step adds (physics in
+     two or three sentences), the families that unlock it with links to their practice pages, the
+     run command (`python steps/05_blade_loads.py` with your package), a link to the script on
+     GitHub, and a screenshot.  An index page lists the steps in order.
+   - Screenshots: open question (below).
+   - windviz README: a steps table (number, title, families, link to the step page).
+
+6. Order of work
+   1 move + package lookup + STEP blocks + test (windviz, local commit); 2 checks, then push;
+   3-4 YAML section and --step drawing; 5 step pages, publish the site; then each new step (09 IPC
+   and yaw, 10 fatigue and cost, 11 a day hour by hour) is written directly in windviz/steps with
+   its YAML entry.
+
+Open questions for the user
+   - Screenshots on the public step pages show plots made with the course's reference functions
+     (power curve, loads, Campbell diagram).  Use them, use them only for views whose numbers are
+     not graded answers, or show the page with the unlocked layers only (no data) instead?
+   - windviz_buildup after the move: keep it frozen locally (recommended), or delete it?
 
 ## Queue
 - Live view build-up (decision 9b): 02 steady operating point (C; thrust with T) done 2026-12-23; 03 your torque law in

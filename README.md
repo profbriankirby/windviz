@@ -48,6 +48,10 @@ A whole turbine to scale, turning in real time in your browser, with signals bes
 
     python -c "from windviz import live; live.run('IEA15MW')"
 
+The folder `steps/` builds it up one layer at a time: `steps/01_spinning_turbine.py` ...
+`steps/08_active_tower_damping.py`, each with its parameters at the top, each layer unlocked by
+the course families it uses (table and how a step finds your package: steps/README.md).
+
 It runs a small web server on your own computer (http://127.0.0.1:8765/; Ctrl+C stops it) and
 grows with your homework: give it your folder (`live.run('your_rotor', package='.')`) and each
 capability appears when the families it needs pass.  A missing or failing function never stops it.
