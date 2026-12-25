@@ -59,10 +59,13 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
     return d, mesh.scene(d), caps, notes
 
 
-def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
+def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None,
+                sheet_changes=None):
     """make_source_ (below), remembering your package and families on the source (for serve's
-    section inset, which uses your BEM when family T passes)."""
-    out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, step)
+    section inset, which uses your BEM when family T passes).  sheet_changes: None, or
+    {"section.key": value} given to homework.turbine_sheet: a what-if on the turbine sheet your
+    torque law and controller read (steps 03-08)."""
+    out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, step, sheet_changes)
     try:
         from windviz import student
         out[0].package_path = student.find(package)
@@ -206,7 +209,8 @@ def _blade_loads(src, d, say):
     return _made(sources.BladeLoads(src, struct, fns, bem), sources.BladeLoads, (struct, fns, bem)), None
 
 
-def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
+def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None,
+                 sheet_changes=None):
     """The richest source your unlocked capabilities allow (up to build-up step `step`; None: all),
     never failing:
       start_stop (E, F, G, H) on a published turbine  -> sources.SupervisedTurbine: your whole
@@ -230,7 +234,7 @@ def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=
         except Exception:
             pass
         if pkg is not None:
-            res, why = _supervised(pkg, d, R, B, caps, U, yaw_deg, say)
+            res, why = _supervised(pkg, d, R, B, caps, U, yaw_deg, say, sheet_changes)
             if res is not None:
                 return res + (notes, "your whole controller: start, run, stop (build-up step 04)")
             notes.append(why + ": showing an earlier step instead")
@@ -265,7 +269,7 @@ def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=
                         notes.append(why + ": thrust not shown")
                 cp, _ = homework.given_cp_table(pkg, d["name"])
                 if "torque_control" in caps["on"] and top >= 3:
-                    loop, why = _torque_loop(pkg, d, R, B, S, cp, ct, U, yaw_deg, say)
+                    loop, why = _torque_loop(pkg, d, R, B, S, cp, ct, U, yaw_deg, say, sheet_changes)
                     if loop is not None:
                         return loop + (notes, "your torque law in turbulence (build-up step 03)")
                     notes.append(why + ": showing the steady operating point instead")
@@ -278,11 +282,11 @@ def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=
     return src, [], notes, "constant rotor speed (build-up step 01)"
 
 
-def _torque_loop(pkg, d, R, B, S, table, ct, U, yaw_deg, say):
+def _torque_loop(pkg, d, R, B, S, table, ct, U, yaw_deg, say, changes=None):
     """Step 03's source, or (None, why): your torque_step (E) on the package's turbine sheet and
     table, the turbulent winds of the visible capstone cases, your C schedule for the stand-in pitch."""
     import numpy as np
-    sheet, why = homework.turbine_sheet(pkg, d["name"])
+    sheet, why = homework.turbine_sheet(pkg, d["name"], changes)
     if sheet is None:
         return None, why
     if table is None or "CQ" not in table:
@@ -326,12 +330,12 @@ def _region_fn(pkg, sheet):
     return region
 
 
-def _supervised(pkg, d, R, B, caps, U, yaw_deg, say):
+def _supervised(pkg, d, R, B, caps, U, yaw_deg, say, changes=None):
     """Step 04's source, or (None, why): your controller (H) on the package's turbine sheet and
     table, in the turbulent winds of the visible capstone cases.  Your C schedule, T tables and E
     torque law, when they pass, only add chart curves and the thrust."""
     import numpy as np
-    sheet, why = homework.turbine_sheet(pkg, d["name"])
+    sheet, why = homework.turbine_sheet(pkg, d["name"], changes)
     if sheet is None:
         return None, why
     raw, why = homework.raw_table(pkg, d["name"])
@@ -363,6 +367,18 @@ def _supervised(pkg, d, R, B, caps, U, yaw_deg, say):
     kw = dict(bank=bank, ct=ct, schedule=S, U0=U, yaw_deg=yaw_deg, region_fn=region_fn)
     src = _made(sources.SupervisedTurbine(R, B, sheet, table, ctl, **kw), sources.SupervisedTurbine,
                 (R, B, sheet, table, ctl), kw)
+    # a what-if on the pitch loop while running (step 08's slider): your controller_params again on
+    # the sheet with a new natural frequency w_n of the pitch loop (family F's gains
+    # Kp = 2 zeta w_n k, Ki = w_n^2 k follow from it in YOUR code); returns (step, params) or (None, why)
+    wn0 = sheet.get("pitch_control", {}).get("wn_rad_s")
+    if wn0 is None:                                   # a sheet without w_n: no slider
+        return (src, src.xy(gen)), None
+    src.pitch_wn = float(wn0)
+
+    def remake(wn, _base=dict(changes or {})):
+        sh2, why = homework.turbine_sheet(pkg, d["name"], dict(_base, **{"pitch_control.wn_rad_s": float(wn)}))
+        return homework.controller(pkg, sh2, raw) if sh2 is not None else (None, why)
+    src.remake_controller = remake
     return (src, src.xy(gen)), None
 
 

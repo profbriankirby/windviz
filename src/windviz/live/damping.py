@@ -129,6 +129,15 @@ class TowerDamping:
              "min": 0.0, "max": 10.0, "step": 0.5, "value": 100 * self.zss},
             {"key": "notch", "label": "notch filter on the rotor speed your controller sees (1 on, 0 off)", "unit": "",
              "min": 0.0, "max": 1.0, "step": 1.0, "value": self.notch_on}]
+        # the pitch loop's natural frequency w_n (rad/s), both turbines: your controller_params again
+        # (make_source's remake_controller); a fast loop feeds the fore-aft mode (module header)
+        self.wn = getattr(self.base, "pitch_wn", None)
+        if self.wn is not None and callable(getattr(self.base, "remake_controller", None)):
+            self.inputs.append({"key": "wn", "label": "pitch loop's natural frequency w_n, both turbines (fore-aft mode "
+                                "at %.2f rad/s)" % (2 * np.pi * float(self.td.dyn["f_fa_Hz"])),
+                                "unit": "rad/s", "min": 0.05, "max": 1.5, "step": 0.05, "value": round(self.wn, 2)})
+        else:
+            self.wn = None
         self.sea = None                                               # waves.WaveForcing, offshore only
         if wave is not None:
             from windviz.live.waves import WaveForcing
@@ -258,6 +267,13 @@ class TowerDamping:
             self._gains()
         elif key == "notch":
             self.notch_on = 1.0 if value >= 0.5 else 0.0
+        elif key == "wn" and self.wn is not None:
+            wn = float(np.clip(value, 0.05, 1.5))
+            ctl, _ = self.base.remake_controller(wn)
+            if ctl is not None:                                       # same controller for both turbines;
+                self.wn = wn                                          # each keeps its own controller state
+                self.base.fn, self.base.params = ctl
+                self.twin_base.fn, self.twin_base.params = ctl
         elif key in ("Hs", "Tp") and self.sea is not None:
             Hs, Tp = (value, self.sea.Tp) if key == "Hs" else (self.sea.Hs, value)
             self.sea.set_sea(float(np.clip(Hs, 0.0, 5.0)), float(np.clip(Tp, 4.0, 14.0)))

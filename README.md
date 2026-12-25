@@ -77,7 +77,7 @@ your controller sees, with an undamped twin of the whole turbine drawn in gray i
 sliders set the target added damping of each damper and switch the notch.
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
-stretch their window with the speed. Offshore (the IEA 15-MW on its monopile), a sea at 90 degrees to the wind -- set by its significant wave height and peak period -- pushes the tower sideways, weighted by the shape your family-M elements give the monopile: there the side-side damper pays.
+stretch their window with the speed. Offshore (the IEA 15-MW on its monopile), a sea at 90 degrees to the wind -- set by its significant wave height and peak period -- pushes the tower sideways, weighted by the shape your family-M elements give the monopile: there the side-side damper pays. A slider sets the pitch loop's natural frequency for both turbines (your controller_params is run again): raised toward the tower frequency, the loop takes the tower's damping away and the tower rings. Build-up step 08 also opens on a rated rotor speed raised until 1P meets the side-side frequency, where the damper cuts the sway about as 1/zeta.
 
 ## What unlocks what
 

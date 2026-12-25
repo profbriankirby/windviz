@@ -9,6 +9,7 @@ Packages: pytest, numpy, standard library.
 """
 
 import json
+import math
 import threading
 import time
 import urllib.request
@@ -878,3 +879,51 @@ def test_twin_of_rebuilds_an_independent_chain():
     assert isinstance(twin, Layer) and twin.c == "x" and twin is not top
     assert isinstance(twin.inner, Base) and twin.inner is not base
     assert (twin.inner.a, twin.inner.b, twin.inner.n) == (1, 2, 0)
+
+
+def test_turbine_sheet_changes_replace_given_values(tmp_path):
+    """Build-up step 08's resonance scenes change GIVEN data on a copy of the turbine sheet
+    (the file is untouched); a section or key the sheet does not have raises, so a typo cannot
+    silently change nothing."""
+    from windviz.live import homework
+    (tmp_path / "data" / "turbines").mkdir(parents=True)
+    f = tmp_path / "data" / "turbines" / "TOY.json"
+    f.write_text(json.dumps({"pitch_control": {"wn_rad_s": 0.2, "zeta": 1.0}}))
+    sheet, why = homework.turbine_sheet(tmp_path, "TOY", {"pitch_control.wn_rad_s": 0.75})
+    assert why is None and sheet["pitch_control"] == {"wn_rad_s": 0.75, "zeta": 1.0}
+    assert json.loads(f.read_text())["pitch_control"]["wn_rad_s"] == 0.2
+    assert homework.turbine_sheet(tmp_path, "TOY")[0]["pitch_control"]["wn_rad_s"] == 0.2
+    with pytest.raises(KeyError):
+        homework.turbine_sheet(tmp_path, "TOY", {"pitch_control.wn": 0.75})
+
+
+def test_tower_damping_pitch_loop_slider_reaches_both_turbines():
+    """The w_n slider remakes the controller (your controller_params on the changed sheet) and gives
+    the SAME (step, params) to the damped turbine and its twin; each keeps its own controller state.
+    Without a remake function there is no slider."""
+    from windviz.live import damping
+    tower = {"fore_aft": {"f_Hz": 0.3, "m_kg": 4.0e5, "zeta": 0.01, "phi_hub": 1.05},
+             "side_side": {"f_Hz": 0.3, "m_kg": 4.0e5, "zeta": 0.01, "phi_roll_rad_m": -0.02}}
+    dd = {"R": _ToyR, "tower": tower, "U_line": [12.0, 18.0, 24.0], "pitch_line": [1.0, 10.0, 20.0],
+          "slopes": [-3.0e6, -4.0e6, -5.0e6], "on_deg": 0.5, "corner_fa": 0.1, "limit_Nm": 4.0e5,
+          "corner_ss": 0.1, "omega_notch": 1.9}
+    made = []
+
+    def remake(wn):
+        made.append(wn)
+        return (lambda st, meas, p: ({"Q_gen_Nm": 0.0, "pitch_dem_deg": 0.0}, st), {"wn": wn}), None
+    inner, twin = _toy_dynamics_chain(), _toy_dynamics_chain()
+    inner.base.pitch_wn, inner.base.remake_controller = 0.2, remake
+    inner.base.ctl, twin.base.ctl = {"own": 1}, {"own": 2}
+    td = damping.TowerDamping(inner, dd, twin)
+    wn_in = next(i for i in td.inputs if i["key"] == "wn")
+    assert wn_in["value"] == 0.2 and "%.2f rad/s" % (2 * math.pi * 0.3) in wn_in["label"]
+    td.set("wn", 0.75)
+    assert made == [0.75] and td.wn == 0.75
+    assert td.base.params == {"wn": 0.75} and td.twin_base.params is td.base.params
+    assert td.base.fn is td.twin_base.fn
+    assert (td.base.ctl, td.twin_base.ctl) == ({"own": 1}, {"own": 2})
+    td.set("wn", 9.0)                                      # clipped to the slider's range
+    assert made[-1] == 1.5
+    plain = damping.TowerDamping(_toy_dynamics_chain(), dd, _toy_dynamics_chain())
+    assert plain.wn is None and "wn" not in [i["key"] for i in plain.inputs]

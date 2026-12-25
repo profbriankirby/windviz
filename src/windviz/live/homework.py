@@ -162,12 +162,22 @@ def bilinear(tab, key, lam, pitch):
                  + (1 - tx) * ty * Z[i, j + 1] + tx * ty * Z[i + 1, j + 1])
 
 
-def turbine_sheet(pkg, turbine):
-    """The package's turbine data sheet for `turbine` (given data), or None."""
+def turbine_sheet(pkg, turbine, changes=None):
+    """The package's turbine data sheet for `turbine` (given data), or None.  changes: None, or
+    {"section.key": value} to replace given values before anything uses them -- a what-if on
+    the DATA your functions read (build-up step 08's resonance scenes: a faster pitch loop, a
+    higher rated rotor speed); your functions themselves are untouched.  An unknown section or
+    key raises KeyError, so a typo cannot silently change nothing."""
     try:
-        return json.loads((Path(pkg) / "data" / "turbines" / ("%s.json" % turbine)).read_text(encoding="utf-8")), None
+        sheet = json.loads((Path(pkg) / "data" / "turbines" / ("%s.json" % turbine)).read_text(encoding="utf-8"))
     except Exception as e:
         return None, "no turbine data sheet for the %s in your package (%s)" % (turbine, e)
+    for path, value in (changes or {}).items():
+        sec, key = path.split(".", 1)
+        if key not in sheet[sec]:
+            raise KeyError("turbine sheet has no %s" % path)
+        sheet[sec][key] = value
+    return sheet, None
 
 
 def torque_stepper(pkg, sheet):
