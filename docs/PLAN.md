@@ -56,7 +56,7 @@
     tools/freeze_cases.py   copies the courseware's visible cases into data/cases (instructor)
     tools/export_turbines.py  published turbine geometry (windIO) into data/turbines (instructor)
 
-## Steps in windviz and the course map (plan, 2026-12-25; part 1 done 2026-12-25)
+## Steps in windviz and the course map (plan, 2026-12-25; parts 1-5 built 2026-12-25)
 
 Goal: the build-up scripts (01-08 now, 09-11 later) live in the public windviz repository as
 `steps/`, and the course block diagram (courseware `1_edit/00_course_map.yaml`, drawn by
@@ -125,7 +125,17 @@ to life, with links from the diagram to the step and back.
    and yaw, 10 fatigue and cost, 11 a day hour by hour) is written directly in windviz/steps with
    its YAML entry.
 
-Open questions for the user
+BUILT 2026-12-25 (parts 3-5), with these changes from the text above:
+   - The mapping is its own file, courseware 1_edit/00_course_map_windviz.yaml (github base URL; per
+     step: script, adds, watch, add/drop), so 00_course_map.yaml is untouched.  Default blocks as
+     planned; steps 05 and 06 drop "cost" (the live view has no cost yet), 06 drops "yact".
+   - build_course_map.py writes dist/course_map/step_NN.svg (orange: this step; blue: earlier steps;
+     faded: not yet), "viz NN" badges on the main map (first step per block), and the site pages
+     site/windviz/index.html and site/windviz/step_NN/index.html; the course map page links them.
+   - Screenshots: none (user, 2026-12-25: "show unlocked layers only, no data").  Each step page
+     lists the live view's layers up to that step by name, the new ones marked, with their families.
+
+Open questions for the user (answered 2026-12-25: no screenshots; windviz_buildup frozen locally)
    - Screenshots on the public step pages show plots made with the course's reference functions
      (power curve, loads, Campbell diagram).  Use them, use them only for views whose numbers are
      not graded answers, or show the page with the unlocked layers only (no data) instead?
