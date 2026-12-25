@@ -141,10 +141,15 @@ def _damping(src, d, say):
     dd, why = homework.damping_data(src.package_path, d["name"])
     if dd is None:
         return None, why
+    wave, why_w = homework.wave_shape(src.package_path, d["name"])
+    if wave is not None:
+        say("offshore: the monopile's side-side shape from your eb_element and assemble (family M) on the "
+            "published support, %.0f m of water, %.1f m pile; waves at 90 deg to the wind available"
+            % (wave["depth_m"], wave["D_m"]))
     say("building the undamped twin of the whole turbine (your controller, loads and Newmark again)")
     try:
         twin = damping.twin_of(src)
-        return damping.TowerDamping(src, dd, twin), None
+        return damping.TowerDamping(src, dd, twin, wave=wave), None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your family-R functions failed (%s: %s)" % (type(e).__name__, e)
 
@@ -399,6 +404,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     from windviz.live import damping
     if layer(src, damping.TowerDamping):       # step 08: the dampers beside the undamped twin
         order = ("U", "power_MW", "x_fa", "x_ss", "pitch", "dQ", "M_base_dyn", "DEL_fa")
+        sea = getattr(layer(src, damping.TowerDamping), "sea", None)
+        if sea is not None and sea.Hs > 0:     # opening on a sea: its surface and the side-side DEL
+            order = ("U", "power_MW", "eta", "x_ss", "F_wave", "dQ", "x_fa", "DEL_ss")
     first = [k for k in order if k in src.channels]
 
     def setup():

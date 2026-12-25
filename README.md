@@ -77,7 +77,7 @@ your controller sees, with an undamped twin of the whole turbine drawn in gray i
 sliders set the target added damping of each damper and switch the notch.
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
-stretch their window with the speed.
+stretch their window with the speed. Offshore (the IEA 15-MW on its monopile), a sea at 90 degrees to the wind -- set by its significant wave height and peak period -- pushes the tower sideways, weighted by the shape your family-M elements give the monopile: there the side-side damper pays.
 
 ## What unlocks what
 

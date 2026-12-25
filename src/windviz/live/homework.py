@@ -732,3 +732,59 @@ def damping_data(pkg, turbine):
                 "omega_notch": float(got["notch_filter"]["omega_n_rad_s"])}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your family-R functions failed (%s: %s)" % (type(e).__name__, e)
+
+
+def wave_shape(pkg, turbine):
+    """Step 08's wave preset: the side-side shape phi(z) of an OFFSHORE turbine's monopile and tower
+    from YOUR family-M elements (eb_element, assemble), on the published support structure of the
+    family-O visible case "on its" foundation (mudline below the sea, foundation springs).
+
+    The static deflection under a unit side force at the tower top, scaled to 1 there, stands in for
+    the first side-side mode shape (they differ by a few percent for a tower with a heavy top mass;
+    Rayleigh's method uses the same substitution).  Thin-walled tube, per element of the published
+    stations (simple section geometry, Young 2002 Roark's Formulas):
+        EI = E pi/8 D^3 t       (N m^2),     m = rho pi D t outfitting  (kg/m; unused for K)
+    Foundation: the lateral and rocking springs of K6_base on the base node's (w, theta).
+    Returns ({z_m, phi, depth_m, D_m}, None), or (None, why) for an onshore turbine or missing data."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        o = _case_named("O", "support_modes", who, "on its") if who else None
+        if o is None:
+            return None, "no published support structure for this turbine"
+        z_all = np.asarray(o["z_m"], float)
+        if z_all[0] >= 0.0:
+            return None, "the %s stands on land: no waves" % who
+        M = _module(pkg, "M")
+        if M is None or not all(callable(getattr(M, f, None)) for f in ("eb_element", "assemble")):
+            return None, "no eb_element and assemble (family M) in your windpower folder"
+        D_all, t_all = np.asarray(o["D_m"], float), np.asarray(o["t_m"], float)
+        E, rho, out = float(o["E_Pa"]), float(o["rho_kg_m3"]), float(o["outfitting"])
+        # the published stations come in pairs at piece boundaries: one element per positive length
+        idx = [i for i in range(z_all.size - 1) if z_all[i + 1] - z_all[i] > 1e-9]
+        Ke, Me, z = [], [], [z_all[idx[0]]]
+        for i in idx:
+            D, t = 0.5 * (D_all[i] + D_all[i + 1]), 0.5 * (t_all[i] + t_all[i + 1])
+            el = M.eb_element(EI_Nm2=E * math.pi / 8.0 * D ** 3 * t, m_kg_m=rho * math.pi * D * t * out,
+                              L_m=z_all[i + 1] - z_all[i])
+            Ke.append(np.asarray(el["K"], float).tolist())
+            Me.append(np.asarray(el["M"], float).tolist())
+            z.append(z_all[i + 1])
+        Kg = np.asarray(M.assemble(K_elements=Ke, M_elements=Me)["K"], float)
+        K6 = o.get("K6_base")
+        if K6 is not None:                                            # side-side: y translation, x rocking
+            Kg[0, 0] += float(K6[1][1])
+            Kg[1, 1] += float(K6[3][3])
+            free = np.arange(Kg.shape[0])
+        else:
+            free = np.arange(2, Kg.shape[0])                          # clamped base
+        F = np.zeros(Kg.shape[0]); F[-2] = 1.0                        # unit force at the top
+        u = np.zeros_like(F)
+        u[free] = np.linalg.solve(Kg[np.ix_(free, free)], F[free])
+        w = u[0::2]
+        if not np.all(np.isfinite(w)) or abs(w[-1]) < 1e-30:
+            return None, "your tower model gave no deflection at the top"
+        D_wl = float(np.interp(0.0, z_all, D_all))
+        return {"z_m": list(map(float, z)), "phi": (w / w[-1]).tolist(), "depth_m": float(-z_all[0]),
+                "D_m": D_wl}, None
+    except Exception as e:
+        return None, "could not build the support's shape (%s: %s)" % (type(e).__name__, e)

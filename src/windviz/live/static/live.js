@@ -1108,6 +1108,7 @@ function drawCharts() {
       lo = levels[0] - pad; hi = levels[levels.length - 1] + pad;
     } else {
       if (lo < 0 && -lo < 0.02 * hi) lo = 0;            // a tiny negative dip (start-up): keep the zero
+      if (ch.min !== undefined && ch.min < lo) lo = ch.min;   // a signed quantity's fixed lower limit
       if (ch.max !== undefined && ch.max > hi) hi = ch.max;   // a design scale (e.g. 1.2 x lambda*)
       else {
         if (hi - lo < 1e-12) hi = lo + 1;

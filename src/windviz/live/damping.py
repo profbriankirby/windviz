@@ -47,8 +47,14 @@ family R and turbine_dynamics step 10h):
   expected damping zeta_fa = structural + YOUR aero_damping + the target zeta_add,fa while the
                    damper acts (pitch above its on-pitch); zeta_ss = structural +
                    zeta_add,ss while generating
+  waves (offshore) irregular waves at 90 deg to the wind on the monopile (waves.py: JONSWAP sea,
+                   Airy kinematics, Morison inertia force), weighted by the side-side shape from
+                   YOUR family-M elements (homework.wave_shape) into one generalized side-side
+                   force; one sea shared by the damped turbine and the twin.  The rotor gives the
+                   side-side mode almost no aerodynamic damping, so a sea whose peak period lies
+                   near the side-side period makes the tower ring: there the side-side damper pays.
 Inputs: sliders for the two target added damping ratios (0 switches a damper off) and the notch
-(1 on, 0 off).  Settings (on-pitch, corners, torque limit, notch frequency, the tower block) from
+(1 on, 0 off); offshore also the significant wave height Hs (m, 0 = calm) and peak period Tp (s).  Settings (on-pitch, corners, torque limit, notch frequency, the tower block) from
 R's public visible cases (homework.damping_data).
 Units: SI; pitch in deg, torques reported in MN m, damping in %.
 Packages: numpy.
@@ -104,7 +110,7 @@ class TowerDamping:
     # ------------------------------------------------------------------
     # 1. Set-up: the gains, sliders, signals
     # ------------------------------------------------------------------
-    def __init__(self, inner, dd, twin, zeta_add=0.05):
+    def __init__(self, inner, dd, twin, zeta_add=0.05, wave=None):
         object.__setattr__(self, "inner", inner)
         from windviz.live import layer
         self.dd, self.Rf = dd, dd["R"]
@@ -123,6 +129,15 @@ class TowerDamping:
              "min": 0.0, "max": 10.0, "step": 0.5, "value": 100 * self.zss},
             {"key": "notch", "label": "notch filter on the rotor speed your controller sees (1 on, 0 off)", "unit": "",
              "min": 0.0, "max": 1.0, "step": 1.0, "value": self.notch_on}]
+        self.sea = None                                               # waves.WaveForcing, offshore only
+        if wave is not None:
+            from windviz.live.waves import WaveForcing
+            self.sea = WaveForcing(wave["z_m"], wave["phi"], wave["depth_m"], wave["D_m"], Hs_m=0.0, Tp_s=7.0)
+            self.inputs += [
+                {"key": "Hs", "label": "waves at 90 deg to the wind: significant wave height (0 = calm sea)",
+                 "unit": "m", "min": 0.0, "max": 5.0, "step": 0.25, "value": 0.0},
+                {"key": "Tp", "label": "waves: peak period", "unit": "s", "min": 4.0, "max": 14.0, "step": 0.5,
+                 "value": 7.0}]
         ch = dict(inner.channels)
         R = "R"
         ch.update({
@@ -151,6 +166,16 @@ class TowerDamping:
                        "sym": "DEL_fa ratio", "unit": "", "family": R},
             "DEL_ss": {"label": "tower-base side-side DEL, damped / undamped twin (your dynamic_amplification, 10 min)",
                        "sym": "DEL_ss ratio", "unit": "", "family": R}})
+        if self.sea is not None:
+            ch.update({
+                "eta": {"label": "sea surface at the pile (waves at 90 deg to the wind)", "sym": "eta", "unit": "m",
+                        "family": R, "min": -3.0, "max": 3.0},
+                "F_wave": {"label": "wave force on the side-side mode (Morison inertia, weighted by your tower shape)",
+                           "sym": "F_wave", "unit": "kN", "family": R}})
+            self.sea.set_sea(4.0, 7.0)                                 # fixed scale: 3 std of a rough sea
+            ch["F_wave"]["max"] = float(np.ceil(3.0 * self.sea.force_std() / 1e4) * 10.0)
+            ch["F_wave"]["min"] = -ch["F_wave"]["max"]                # it swings about zero
+            self.sea.set_sea(0.0, 7.0)
         # the twin shares the damped turbine's fixed scales
         for k, src_k in (("x_fa_twin", "x_fa"), ("M_base_twin", "M_base_dyn"), ("power_twin", "power_MW"),
                          ("pitch_twin", "pitch"), ("x_ss_twin", "x_ss")):
@@ -182,6 +207,7 @@ class TowerDamping:
         self._gains()
         # both turbines: the rotor in the wind relative to the tower top (module header)
         self.td.coupled = self.twin_td.coupled = True
+        self.td.wave = self.twin_td.wave = self.sea                    # one sea for both (None on land)
         self.base.hook = self                                          # dampers, notch, coupling
         self.twin_base.hook = _Coupling(self.twin_td)                  # coupling only
         self.reset_damping()
@@ -232,6 +258,9 @@ class TowerDamping:
             self._gains()
         elif key == "notch":
             self.notch_on = 1.0 if value >= 0.5 else 0.0
+        elif key in ("Hs", "Tp") and self.sea is not None:
+            Hs, Tp = (value, self.sea.Tp) if key == "Hs" else (self.sea.Hs, value)
+            self.sea.set_sea(float(np.clip(Hs, 0.0, 5.0)), float(np.clip(Tp, 4.0, 14.0)))
         else:
             self.inner.set(key, value)
             self.twin.set(key, value)
@@ -349,4 +378,7 @@ class TowerDamping:
                   "zeta_fa_exp": 100 * (float(self.td.zeta[0]) + self.td.zeta_aero + (self.zfa if acting else 0.0)),
                   "zeta_ss_exp": 100 * (float(self.td.zeta[1]) + (self.zss if generating else 0.0)),
                   "DEL_fa": self.del_fa, "DEL_ss": self.del_ss})
+        if self.sea is not None:
+            tb = self.base.t
+            v.update({"eta": self.sea.eta(tb), "F_wave": self.sea.force(tb) / 1e3})
         return st

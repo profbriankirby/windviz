@@ -807,6 +807,57 @@ def test_tower_damping_wiring_with_toy_functions():
     assert src.td.imb == 5.0 and src.twin_td.imb == 5.0
 
 
+def test_wave_forcing_follows_linear_wave_theory():
+    """waves.py: dispersion w^2 = g k tanh(k h); Hs = 4 sqrt(m0) of the sampled spectrum; for a rigid
+    shape phi = 1 the depth integral of cosh(k(z+h))/sinh(kh) is 1/k (Airy), so the force amplitudes
+    are rho Cm pi D^2/4 a w^2 / k; a calm sea gives no force; the same seed gives the same sea."""
+    from windviz.live import waves
+    W = waves.WaveForcing([-20.0, 0.0, 100.0], [1.0, 1.0, 1.0], 20.0, 6.0, Hs_m=3.0, Tp_s=8.0, seed=4)
+    assert W.w ** 2 == pytest.approx(waves.G_ACC * W.k * np.tanh(W.k * 20.0), rel=1e-10)
+    assert waves.wave_numbers(np.array([2.0]), 1.0e3)[0] == pytest.approx(4.0 / waves.G_ACC, rel=1e-9)  # deep water
+    assert 4.0 * np.sqrt(0.5 * np.sum(W.a ** 2)) == pytest.approx(3.0, rel=0.03)
+    assert W.I_phi == pytest.approx(1.0 / W.k, rel=2e-3)
+    assert W.G == pytest.approx(1025.0 * 2.0 * np.pi * 36.0 / 4.0 * W.a * W.w ** 2 / W.k, rel=2e-3)
+    t = np.arange(0.0, 1200.0, 0.1)
+    F = np.array([W.force(x) for x in t])
+    assert np.std(F) == pytest.approx(W.force_std(), rel=0.1)
+    W2 = waves.WaveForcing([-20.0, 0.0, 100.0], [1.0, 1.0, 1.0], 20.0, 6.0, Hs_m=3.0, Tp_s=8.0, seed=4)
+    assert W2.force(12.3) == W.force(12.3) and W2.eta(12.3) == W.eta(12.3)
+    W.set_sea(0.0, 8.0)
+    assert W.force(5.0) == 0.0 and W.eta(5.0) == 0.0
+
+
+def test_tower_damping_sea_reaches_both_turbines():
+    from windviz.live import damping
+    tower = {"fore_aft": {"f_Hz": 0.3, "m_kg": 4.0e5, "zeta": 0.01, "phi_hub": 1.05},
+             "side_side": {"f_Hz": 0.3, "m_kg": 4.0e5, "zeta": 0.01, "phi_roll_rad_m": -0.02}}
+    dd = {"R": _ToyR, "tower": tower, "U_line": [12.0, 18.0, 24.0], "pitch_line": [1.0, 10.0, 20.0],
+          "slopes": [-3.0e6, -4.0e6, -5.0e6], "on_deg": 0.5, "corner_fa": 0.1, "limit_Nm": 4.0e5,
+          "corner_ss": 0.1, "omega_notch": 1.9}
+    wave = {"z_m": [-30.0, 0.0, 90.0], "phi": [0.0, 0.03, 1.0], "depth_m": 30.0, "D_m": 8.0}
+    sea = damping.TowerDamping(_toy_dynamics_chain(), dd, _toy_dynamics_chain(), wave=wave)
+    land = damping.TowerDamping(_toy_dynamics_chain(), dd, _toy_dynamics_chain())
+    assert [i["key"] for i in sea.inputs][-2:] == ["Hs", "Tp"]
+    assert sea.td.wave is sea.sea and sea.twin_td.wave is sea.sea        # one sea for both turbines
+    assert sea.channels["F_wave"]["max"] > 0 and "eta" in sea.channels
+    assert land.sea is None and land.td.wave is None and "Hs" not in [i["key"] for i in land.inputs]
+    sea.set("Hs", 2.0)
+    sea.set("Tp", 6.0)
+    assert (sea.sea.Hs, sea.sea.Tp) == (2.0, 6.0)
+    for k in range(6):
+        tk = 0.37 * (k + 1)                                # the toy plant keeps no clock: set one
+        for s in (sea, land):
+            s.base.t = s.twin_base.t = tk
+        v = sea.step()["values"]
+        land.step()
+        F_exp = sea.sea.force(tk)
+        assert v["F_wave"] == pytest.approx(F_exp / 1e3)
+        # the wave force is added to the side-side force of the damped turbine and of its twin
+        for a, b in ((sea.td, land.td), (sea.twin_td, land.twin_td)):
+            assert float(a.F[1]) - float(b.F[1]) == pytest.approx(F_exp, rel=1e-9, abs=1e-6)
+    assert abs(F_exp) > 0.0
+
+
 def test_twin_of_rebuilds_an_independent_chain():
     from windviz.live import damping
 

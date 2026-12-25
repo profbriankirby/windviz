@@ -45,7 +45,8 @@ ch. 2 and 8):
     tower side-side  F_ss = phi_roll (-Q_gen) + dS Omega^2 sin theta_1: the generator's reaction
                      torque rolls the tower top (phi_roll, rad/m, from the same tower block, as in
                      family R; -3 / (2 H) without it); dS (kg m) the imbalance's first moment,
-                     placed at blade 1
+                     placed at blade 1; + F_wave(t) of waves at 90 deg to the wind on an offshore
+                     turbine when step 08 sets a sea (waves.py)
     blade k flap     F_k = k_b delta_qs (1 + dT_k / (T/B)): the static tip deflection of YOUR
                      tip_deflection (step 05) scaled with the blade's own thrust, so x_k = delta_qs
                      when nothing vibrates
@@ -193,6 +194,7 @@ class TurbineDynamics:
         # True (set by step 08): the rotor works in the wind relative to the tower top, so the
         # fore-aft aerodynamic damping comes from the thrust itself, not from zeta
         self.coupled = False
+        self.wave = None                  # step 08's sea (waves.WaveForcing), shared with the twin
         self.zeta_aero = 0.0
         self.reset_dyn()
 
@@ -311,6 +313,8 @@ class TurbineDynamics:
         tip_qs = st["defl_m"][-1] if st.get("defl_m") else 0.0         # static tip deflection (m)
         Qr = 1e6 * v.get("Q_gen", Qa / 1e6)                            # generator's reaction torque -Q_gen (N m)
         F = [self.phi_hub * (T + sum(dT)) + g * M_tilt, self.phi_roll * Qr + self.dS * Om * Om * math.sin(rad[0])]
+        if self.wave is not None:                                      # waves at 90 deg to the wind (step 08)
+            F[1] += self.wave.force(self.base.t)
         F += [k[2 + j] * tip_qs * (1.0 + (dT[j] / Tb if Tb > 1.0 else 0.0)) for j in range(self.B)]
         F = np.array(F)
         self.f, self.k_modal = f, k                                    # for the layers above (step 08)
