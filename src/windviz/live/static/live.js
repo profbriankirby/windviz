@@ -64,7 +64,9 @@ function drawLabel(g, x, y, label, sym, unit, size = 12) {
 function fmt(v) {
   if (v === null || v === undefined || Number.isNaN(v)) return 'n/a';
   const a = Math.abs(v);
-  return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a === 0 ? '0' : v.toPrecision(3);
+  // at most 7 characters, so the value fits its fixed column (very large or small values go to e-notation)
+  if (a >= 1e6 || (a > 0 && a < 1e-3)) return v.toExponential(1);
+  return a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a === 0 ? '0' : v.toFixed(3);
 }
 const heading = (phiDeg) => Math.atan2(-Math.cos(phiDeg * DEG), -Math.sin(phiDeg * DEG));
 
@@ -167,13 +169,17 @@ function buildTurbine(sc) {
   T.rotor.add(new THREE.Mesh(geometry(m.hub), material(0xd6d9dc)));
   T.rotor.add(T.spin);
   const bladeGeo = geometry(m.blade);
-  T.bladeGeo = bladeGeo;                                  // shared by the blades: bent once (step 05)
+  // one geometry per blade: they bend alike in step 05 (quasi-static) and each its own way from
+  // step 07b on (vibrating: state.defl_b)
+  T.bladeGeos = [bladeGeo];
+  for (let k = 1; k < sc.B; k++) T.bladeGeos.push(bladeGeo.clone());
+  T.bladeGeo = bladeGeo;
   const bladeMat = material(0xf7f7f2);
   for (let k = 0; k < sc.B; k++) {
     const az = new THREE.Group(); az.rotation.x = -2 * Math.PI * k / sc.B;
     const cone = new THREE.Group(); cone.rotation.y = -sc.cone_deg * DEG;
     const pitch = new THREE.Group();
-    pitch.add(new THREE.Mesh(bladeGeo, bladeMat));
+    pitch.add(new THREE.Mesh(T.bladeGeos[k], bladeMat));
     cone.add(pitch); az.add(cone); T.spin.add(az);
     T.pitch.push(pitch);
   }
@@ -846,17 +852,13 @@ function drawCampbell() {
 
 // ---------------------------------------------------------------------------
 // Bending blades (step 05): the source sends the flapwise deflection delta at fractions of the
-// blade length (setup.bend.fracs; state.defl_m, quasi-static: your tip_deflection); each vertex of
-// the blade mesh moves along the blade's flap axis (blade frame x) by delta interpolated at its
-// span position.  The three blades share the mesh, so they bend alike.
+// blade length (setup.bend.fracs; state.defl_m, quasi-static: your tip_deflection; from step 07b
+// state.defl_b, one list per blade, vibrating: your newmark_modal); each vertex of a blade's mesh
+// moves along the blade's flap axis (blade frame x) by delta interpolated at its span position.
 // ---------------------------------------------------------------------------
 let bendOrig = null, bendLast = null;
-function updateBend(defl) {
-  const b = setup && setup.bend;
-  if (!b || !defl || !T.bladeGeo || defl === bendLast) return;
-  bendLast = defl;
-  const pos = T.bladeGeo.attributes.position;
-  if (!bendOrig) bendOrig = Float32Array.from(pos.array);
+function bendGeo(geo, defl) {
+  const b = setup.bend, pos = geo.attributes.position;
   const fr = [0].concat(b.fracs), dv = [0].concat(defl);
   for (let i = 0; i < pos.count; i++) {
     const f = (bendOrig[3 * i + 2] - b.root_m) / b.length_m;
@@ -866,7 +868,17 @@ function updateBend(defl) {
     pos.array[3 * i] = bendOrig[3 * i] + dv[k - 1] + w * (dv[k] - dv[k - 1]);
   }
   pos.needsUpdate = true;
-  T.bladeGeo.computeBoundingSphere();
+  geo.computeBoundingSphere();
+}
+function updateBend(st) {
+  const b = setup && setup.bend;
+  const each = st.defl_b, defl = st.defl_m;
+  if (!b || !(each || defl) || !T.bladeGeos) return;
+  const key = each || defl;
+  if (key === bendLast) return;
+  bendLast = key;
+  if (!bendOrig) bendOrig = Float32Array.from(T.bladeGeos[0].attributes.position.array);
+  T.bladeGeos.forEach((g, k) => bendGeo(g, each ? (each[k] || each[0]) : defl));
 }
 
 let psiDraw = 90, lastAnim = performance.now();   // drawn azimuth of blade 1 (deg)
@@ -890,7 +902,7 @@ function animate() {
     }
     T.spin.rotation.x = (90 - psiDraw) * DEG;
     updatePowerFlow(running ? wallDt : 0, st.values.power_MW);
-    updateBend(st.defl_m);
+    updateBend(st);
     T.yaw.rotation.z = heading(yawNow);
     st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -p * DEG; });
     const v = st.values;

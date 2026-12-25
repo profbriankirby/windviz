@@ -598,3 +598,130 @@ def test_campbell_from_toy_o_and_p(tmp_path):
     (pkg / "rotating_blade.py").unlink()
     c, why = homework.campbell(pkg, "NREL5MW")
     assert [k["kind"] for k in c["curves"]] == ["tower", "tower2"] and any("blade_campbell" in n for n in c["notes"])
+
+
+# ---- step 07b: the vibrating turbine's wiring ----
+# A toy family Q, NOT the course's methods: the "integrator" returns the quasi-static deflection
+# F/k (no dynamics at all), so the test checks only how the layer builds forces, calls your
+# functions and reports their results.
+class _ToyQ:
+    @staticmethod
+    def newmark_modal(t_s, F_N, m_kg, f_Hz, zeta, x0, v0):
+        k = np.asarray(m_kg) * (2 * np.pi * np.asarray(f_Hz)) ** 2
+        return {"x_m": (np.asarray(F_N, float) / k).tolist()}
+
+    @staticmethod
+    def aero_damping(**kw):
+        return {"zeta_aero": 0.05}
+
+    @staticmethod
+    def pitch_imbalance(**kw):
+        return {"dT_blade_N": 1000.0 * kw["dtheta_deg"], "M_1P_Nm": 0.0}
+
+    @staticmethod
+    def imbalance_response(**kw):
+        return {"F_N": [0.0], "DAF": [1.0], "x_m": [0.01]}
+
+    @staticmethod
+    def dynamic_amplification(M_qs_Nm, M_dyn_Nm, m, n_eq):
+        return {"DEL_qs_Nm": 1.0, "DEL_dyn_Nm": 1.0, "ratio": 1.0}
+
+
+def _toy_dynamics_chain():
+    """A fake step-06 source (a turbine, then step-05 and step-06 shells) with fixed loads."""
+    from windviz.live import dynamics
+
+    class Base:
+        B, R, rho, dt_s, yaw0 = 3, 60.0, 1.225, 0.05, 225.0
+        ct = {"lambda": [2.0, 8.0, 14.0], "pitch_deg": [0.0, 10.0, 20.0],
+              "CT": [[0.4, 0.3, 0.2], [0.8, 0.5, 0.3], [1.0, 0.6, 0.35]]}
+        inputs = [{"key": "U_mean", "label": "", "unit": "", "min": 0, "max": 30, "step": 0.1, "value": 10.0}]
+        channels = {"U": {"label": "", "sym": "U", "unit": "m/s", "family": None}}
+        tab = None
+
+    base = Base()
+    bl = object.__new__(sources.BladeLoads)
+    object.__setattr__(bl, "inner", base)
+    r_all = np.linspace(5.0, 58.0, 12).tolist()
+    for k, val in {"r_all": r_all, "r_hub": 2.0, "L": 58.0, "fns": {"clearance0_m": 10.0},
+                   "channels": {"lambda": {"ref": {"value": 8.0}}, "tip_speed": {"ref": {"value": 80.0}}},
+                   "loads": {"Fn": [2000.0] * 12},
+                   "_loads": lambda U, Om, beta, deflect=True: {"M_root": 4.0e6, "defl": [0.5 * f * f for f in sources.BladeLoads.DISP]},
+                   "_fn": lambda lam, beta: np.full(12, 20.0)}.items():
+        object.__setattr__(bl, k, val)
+    sl = object.__new__(sources.SupportLoads)
+    object.__setattr__(sl, "inner", bl)
+    object.__setattr__(sl, "z", np.linspace(0.0, 80.0, 9))
+    state = {"psi": 90.0}
+
+    def step():
+        state["psi"] = (state["psi"] - 360.0 * 12.0 / 60.0 * 0.05) % 360.0      # 12 rpm
+        return {"t_s": 0.0, "psi_deg": state["psi"], "omega_deg_s": -72.0, "pitch_deg": [2.0] * 3,
+                "defl_m": [0.5 * f * f for f in sources.BladeLoads.DISP], "tower": {"w": [0.0] * 9},
+                "values": {"U": 10.0, "rpm": 12.0, "pitch": 2.0, "thrust_kN": 600.0, "Q_aero": 3.0,
+                           "M_base": 50.0, "tower_defl": 0.4, "M_root": 4.0, "tip_defl": 0.5, "clearance": 9.5}}
+    for obj in (sl,):
+        object.__setattr__(obj, "step", step)
+        object.__setattr__(obj, "reset", lambda: None)
+        object.__setattr__(obj, "channels", {"tower_defl": {"label": "", "max": 1.0}, "M_base": {"label": "", "max": 80.0},
+                                             "tip_defl": {"label": "", "max": 2.0}, "M_root": {"label": "", "max": 8.0},
+                                             "clearance": {"label": ""}})
+        object.__setattr__(obj, "inputs", base.inputs)
+        object.__setattr__(obj, "dt_s", 0.05)
+        object.__setattr__(obj, "yaw0", 225.0)
+    dyn = {"Q": _ToyQ, "rpm": [0.0, 20.0], "f_fa_Hz": 0.3, "f_ss_Hz": 0.3, "f_flap_Hz": [0.9, 0.95],
+           "m_fa_kg": 4.0e5, "m_ss_kg": 4.0e5, "zeta_tower": 0.01, "m_q_kg": 1000.0,
+           "S_blade_kgm": 3.0e5, "S_ice_kgm": 6.0e4, "mu_ice_kg_m": 30.0, "residual_pct": 0.5}
+    return dynamics.TurbineDynamics(sl, dyn, H_m=80.0)
+
+
+def test_turbine_dynamics_wiring_with_a_quasi_static_toy():
+    src = _toy_dynamics_chain()
+    keys = [i["key"] for i in src.inputs]
+    assert keys[-3:] == ["imb", "dpitch", "pulse"] and "max" in src.channels["x_fa"]
+    k_fa = 4.0e5 * (2 * np.pi * 0.3) ** 2
+    k_b = 1000.0 * (2 * np.pi * float(np.interp(12.0, [0.0, 20.0], [0.9, 0.95]))) ** 2
+    # no extras: the toy integrator is quasi-static, so flexible == rigid everywhere
+    for _ in range(40):
+        st = src.step()
+    v = st["values"]
+    assert v["x_fa"] == pytest.approx(v["tower_defl"]) and v["x_fa"] == pytest.approx(0.4)
+    assert v["M_base_dyn"] == pytest.approx(v["M_base"]) and v["M_base"] == pytest.approx(50.0)
+    assert v["tip_dyn"] == pytest.approx(0.5) and v["zeta_fa"] == pytest.approx(6.0)
+    assert len(st["defl_b"]) == 3 and st["defl_b"][0][-1] == pytest.approx(0.5)
+    assert v["x_ss_qs"] == pytest.approx(1.5 / 80.0 * 3.0e6 / k_fa, rel=1e-9)   # torque only (m_ss = m_fa here)
+    # pitch error on blade 1: its thrust + 1000 N/deg (toy), its tip scaled by dT/(T/B); drawn pitched
+    src.set("dpitch", 1.0)
+    for _ in range(10):
+        st = src.step()
+    v = st["values"]
+    assert st["pitch_deg"][0] == pytest.approx(3.0) and st["pitch_deg"][1] == pytest.approx(2.0)
+    assert v["tip_dyn"] == pytest.approx(0.5 * (1 + 1000.0 / 2.0e5))
+    assert v["M_root_dyn"] == pytest.approx(4.0 + 4.0e6 / 0.5 * 0.5 * (1000.0 / 2.0e5) / 1e6)
+    assert v["M_base"] != pytest.approx(50.0)           # the 1P tilt and the extra thrust reach the base
+    src.set("dpitch", 0.0)
+    # imbalance: the rotating force dS Omega^2 sin(theta_1) in the side-side force; the prediction drawn
+    # on top of the torque's static deflection
+    src.set("imb", 10.0)
+    xs = []
+    for _ in range(120):                                  # 6 s: more than a turn at 12 rpm
+        st = src.step()
+        xs.append(st["values"]["x_ss_qs"])
+    amp = 0.5 * (max(xs) - min(xs))
+    assert amp == pytest.approx(0.1 * 3.0e5 * (12 * np.pi / 30) ** 2 / k_fa, rel=0.02)
+    assert st["values"]["x_ss_1P"] == pytest.approx(1.5 / 80.0 * 3.0e6 / k_fa + 0.01)
+    src.set("imb", 0.0)
+    # passing load: each blade loses 20 % of T/B near the bottom; the rotor thrust dips B times a turn
+    src.set("pulse", 20.0)
+    F = []
+    for _ in range(120):
+        src.step()
+        F.append(src.F[0])
+    # net dip: -0.2 T/B, partly offset by the tilt moment of the bottom blade's lost thrust
+    # (+0.2 (T/B) r_T (3 / (2 H)), r_T the center of thrust of the uniform toy load)
+    r_T = float(np.mean(np.linspace(5.0, 58.0, 12)))
+    assert min(F) == pytest.approx(6.0e5 - 0.2 * 2.0e5 * (1 - r_T * 1.5 / 80.0), rel=1e-3)
+    assert max(F) < 6.0e5 + 1.0
+    tips = [src.step()["values"]["tip_dyn"] for _ in range(120)]
+    assert min(tips) == pytest.approx(0.5 * 0.8, rel=0.02)                   # blade 1 at the bottom
+    assert k_b > 0

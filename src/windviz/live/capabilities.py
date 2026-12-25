@@ -30,7 +30,8 @@ CAPABILITIES = [
                         "rotor speed, the whirl of the rotor on its mount (Coleman), the crossings with 1P, 3P, 6P, 9P",
      ["N", "P"], True),
     ("dynamics", "the turbine vibrating: tower and blade modes in time (your Newmark), imbalance (ice/snow), "
-                 "pitch error, rotational load variation", ["M", "N", "O", "P", "Q"], False),
+                 "pitch error, the load lost passing the tower; the flexible tower's dynamic amplification",
+     ["M", "N", "O", "P", "Q"], True),
     ("tower_damping", "active tower damping on and off", ["R"], False),
     ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),
     ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),

@@ -68,7 +68,7 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
         out[0].package_path = student.find(package)
     except Exception:
         out[0].package_path = None
-    top = 99 if step is None else int(step)
+    top = 99 if step is None else float(step)          # 7.5 is step 07b
     if (top >= 5 and "blade_loads" in caps["on"] and out[0].package_path is not None
             and isinstance(out[0], (sources.TorqueLoop, sources.SupervisedTurbine))):
         wrapped, why = _blade_loads(out[0], d, log or (lambda s: None))
@@ -103,6 +103,15 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
             out[0].campbell = cb
             out[2].extend(n + " in the Campbell diagram" for n in cb["notes"])
             out = (out[0], out[1], out[2], re.sub(r" ?\(build-up step 0\d\)$", " and the Campbell diagram (build-up step 07)", out[3]))
+    # step 07b: the turbine vibrating (your Q), on the step-05/06 loads and the step-07 frequencies
+    if (top >= 7.5 and "dynamics" in caps["on"] and getattr(out[0], "campbell", None) is not None
+            and layer(out[0], sources.SupportLoads) is not None and layer(out[0], sources.BladeLoads) is not None):
+        wrapped, why = _dynamics(out[0], d, sc, log or (lambda s: None))
+        if wrapped is None:
+            out[2].append(why + ": the turbine is not shown vibrating")
+        else:
+            out = (wrapped, out[1], out[2], out[3].replace("and the Campbell diagram (build-up step 07)",
+                                                           "and the Campbell diagram, vibrating (build-up step 07b)"))
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
@@ -115,6 +124,21 @@ def layer(src, cls):
             return src
         src = src.__dict__.get("inner")
     return None
+
+
+def _dynamics(src, d, sc, say):
+    """Step 07b: wrap the step-06 source with the vibrating turbine (dynamics.TurbineDynamics)."""
+    import numpy as np
+    from windviz.live import dynamics
+    say("preparing the vibrating turbine: your newmark_modal, aero_damping, pitch_imbalance, "
+        "imbalance_response, dynamic_amplification (family Q)")
+    bl, sl = layer(src, sources.BladeLoads), layer(src, sources.SupportLoads)
+    r = bl.r_hub + np.asarray(bl.s, float)                       # blade radii of the structural stations (m)
+    dyn, why = homework.dynamics_data(src.package_path, d["name"], src.campbell, bl.m.tolist(), r.tolist(),
+                                      d["blade"]["chord_m"], sc["R_m"])
+    if dyn is None:
+        return None, why
+    return dynamics.TurbineDynamics(src, dyn, H_m=float(sl.z[-1] - sl.z[0])), None
 
 
 def _support_loads(src, d):
@@ -308,7 +332,7 @@ FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (fam
                  "I": "your design loads (family I)", "J": "your blade sizing (family J)",
                  "K": "your drivetrain (family K)", "L": "your tower sizing (family L)",
                  "M": "your tower finite elements (family M)", "N": "your blade modes (family N)",
-                 "T": "your performance tables (family T)"}
+                 "T": "your performance tables (family T)", "Q": "your forced response (family Q)"}
 
 
 def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=True, ready=None):
@@ -334,6 +358,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
         order = ("U", "power_MW", "rpm", "pitch", "M_root", "tip_defl", "clearance", "eps_cap", "DEL_root")
     if layer(src, sources.SupportLoads):       # step 06: the drivetrain and tower
         order = ("U", "power_MW", "thrust_kN", "M_root", "shaft_vm", "M_fa_top", "M_base", "util", "tower_defl")
+    from windviz.live import dynamics
+    if layer(src, dynamics.TurbineDynamics):   # step 07b: the vibrating turbine
+        order = ("U", "power_MW", "x_fa", "a_fa", "M_base_dyn", "tip_dyn", "x_ss", "DAF", "zeta_fa")
     first = [k for k in order if k in src.channels]
 
     def setup():

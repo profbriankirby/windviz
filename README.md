@@ -66,6 +66,11 @@ deflection (the inset's "tower" view), and its frequencies (quasi-static).
 With O (and M) and P (and N), the inset's "Campbell" view plots your tower's and rotating blade's
 frequencies against rotor speed with the rotor orders 1P, 3P, 6P, 9P, the whirl of the rotor on its
 mount and the crossings, and a line follows the current rotor speed (each family adds its lines).
+With Q (and M-P), the turbine vibrates: the tower's fore-aft and side-side modes and each blade's
+flap mode run in time by your newmark_modal, damped by your aero_damping; sliders add a rotor mass
+imbalance (ice or snow), a pitch error on blade 1 and the load each blade loses passing the tower,
+and the charts compare the flexible turbine with a rigid one, with your imbalance_response's
+predicted sway and your dynamic_amplification of the tower-base fatigue load.
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
 stretch their window with the speed.

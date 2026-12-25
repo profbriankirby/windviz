@@ -49,6 +49,7 @@ Units: SI, angles in deg, rotor speed in rad/s.  Packages: numpy.
 """
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -612,3 +613,60 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
     except Exception as e:
         return None, "could not run your Campbell functions (%s: %s)" % (type(e).__name__, e)
 
+
+
+def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
+    """Step 07b: what the vibrating turbine needs, from YOUR functions and the public visible cases.
+
+      family Q    newmark_modal (the time integration, every step), aero_damping (the fore-aft
+                  mode's aerodynamic damping), pitch_imbalance (the 1P thrust of a mis-pitched
+                  blade), imbalance_response (the predicted 1P side-side amplitude of a mass
+                  imbalance), dynamic_amplification (the running DAF of the tower-base moment)
+      modal data  tower fore-aft and side-side modal masses (kg, tower-top deflection as the
+                  coordinate) and their structural damping ratio: Q's visible cases of
+                  aero_damping and imbalance_response on this turbine; their frequencies: YOUR
+                  support_modes (O) in the Campbell diagram cb.  Blade flap modal mass m_q (kg,
+                  tip deflection as the coordinate): P's coleman case; its frequency against the
+                  rotor speed: YOUR blade_campbell (P) in cb.
+      imbalance   a blade's first mass moment S_b = integral of m(r) r dr (kg m; blade_m (kg/m) at
+                  the radii blade_r_m (m)), so that the slider's % is of S_b; and the ice case of the
+                  GL 2010 guideline (Germanischer Lloyd, Guideline for the Certification of Wind
+                  Turbines, sec. 4.5.4.6 -- from training data, NOT checked against the guideline):
+                  all blades iced but one, ice mass per length
+                      mu_E = rho_E k c_min (c_min + c_max),  rho_E = 700 kg/m^3,
+                      k = 0.00675 + 0.3 exp(-0.32 R / 1 m),
+                  rising linearly from 0 at the axis to mu_E at R/2, constant to the tip, so the
+                  missing ice of the clean blade is a first moment S_ice = mu_E R^2 (1/12 + 3/8).
+    Returns (dict, None) or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "the vibrating turbine needs a published turbine"
+        Q = _module(pkg, "Q")
+        need = ("newmark_modal", "aero_damping", "pitch_imbalance", "imbalance_response", "dynamic_amplification")
+        if Q is None or any(not callable(getattr(Q, f, None)) for f in need):
+            return None, "no %s (family Q) in your windpower folder" % ", ".join(need)
+        ad = _case_named("Q", "aero_damping", who)
+        ir = _case_named("Q", "imbalance_response", who)
+        cm = _case_named("P", "coleman", who, "tower top")
+        if ad is None or ir is None or cm is None:
+            return None, "the visible cases of P and Q lack the %s's modal data" % who
+        curves = {c["kind"]: c for c in (cb or {}).get("curves", [])}
+        if not all(k in curves for k in ("tower", "tower2", "flap")):
+            return None, "the Campbell diagram lacks the tower or flap lines (your O and P)"
+        r = np.asarray(blade_r_m, float)
+        m = np.asarray(blade_m, float)
+        S_b = float(np.sum(0.5 * (m[1:] * r[1:] + m[:-1] * r[:-1]) * np.diff(r)))   # first mass moment (kg m), trapezoids
+        c = np.asarray(chord_m, float)
+        k_ice = 0.00675 + 0.3 * math.exp(-0.32 * R_m)
+        mu = 700.0 * k_ice * c[-1] * (c[-1] + c.max())                  # kg/m
+        S_ice = mu * R_m ** 2 * (1.0 / 12.0 + 3.0 / 8.0)                 # kg m
+        return {"Q": Q, "rpm": cb["rpm"],
+                "f_fa_Hz": float(curves["tower"]["f"][0]), "f_ss_Hz": float(curves["tower2"]["f"][0]),
+                "f_flap_Hz": list(curves["flap"]["f"]),
+                "m_fa_kg": float(ad["m_modal_kg"]), "m_ss_kg": float(ir["m_modal_kg"]),
+                "zeta_tower": float(ir["zeta"]), "m_q_kg": float(cm["m_q_kg"]),
+                "S_blade_kgm": S_b, "S_ice_kgm": float(S_ice), "mu_ice_kg_m": float(mu),
+                "residual_pct": 100.0 * float(ir["dS_kgm"]) / S_b}, None
+    except Exception as e:
+        return None, "could not prepare the vibrating turbine (%s: %s)" % (type(e).__name__, e)
