@@ -689,7 +689,8 @@ def test_turbine_dynamics_wiring_with_a_quasi_static_toy():
     assert v["M_base_dyn"] == pytest.approx(v["M_base"]) and v["M_base"] == pytest.approx(50.0)
     assert v["tip_dyn"] == pytest.approx(0.5) and v["zeta_fa"] == pytest.approx(6.0)
     assert len(st["defl_b"]) == 3 and st["defl_b"][0][-1] == pytest.approx(0.5)
-    assert v["x_ss_qs"] == pytest.approx(1.5 / 80.0 * 3.0e6 / k_fa, rel=1e-9)   # torque only (m_ss = m_fa here)
+    # torque only (m_ss = m_fa here); no family-R tower block in the toy: phi_roll = -1.5 / H
+    assert v["x_ss_qs"] == pytest.approx(-1.5 / 80.0 * 3.0e6 / k_fa, rel=1e-9)
     # pitch error on blade 1: its thrust + 1000 N/deg (toy), its tip scaled by dT/(T/B); drawn pitched
     src.set("dpitch", 1.0)
     for _ in range(10):
@@ -709,7 +710,7 @@ def test_turbine_dynamics_wiring_with_a_quasi_static_toy():
         xs.append(st["values"]["x_ss_qs"])
     amp = 0.5 * (max(xs) - min(xs))
     assert amp == pytest.approx(0.1 * 3.0e5 * (12 * np.pi / 30) ** 2 / k_fa, rel=0.02)
-    assert st["values"]["x_ss_1P"] == pytest.approx(1.5 / 80.0 * 3.0e6 / k_fa + 0.01)
+    assert st["values"]["x_ss_1P"] == pytest.approx(-1.5 / 80.0 * 3.0e6 / k_fa + 0.01)
     src.set("imb", 0.0)
     # passing load: each blade loses 20 % of T/B near the bottom; the rotor thrust dips B times a turn
     src.set("pulse", 20.0)
@@ -725,3 +726,104 @@ def test_turbine_dynamics_wiring_with_a_quasi_static_toy():
     tips = [src.step()["values"]["tip_dyn"] for _ in range(120)]
     assert min(tips) == pytest.approx(0.5 * 0.8, rel=0.02)                   # blade 1 at the bottom
     assert k_b > 0
+
+
+class _ToyR:
+    """Toy family-R functions (not the course's: the dampers here use the acceleration itself)."""
+    calls = {"notch": 0}
+
+    @staticmethod
+    def tower_rhs(x_fa_m, v_fa_m_s, x_ss_m, v_ss_m_s, T_N, Q_gen_Nm, tower):
+        out = {}
+        for key, x, v, F in (("fore_aft", x_fa_m, v_fa_m_s, [tower["fore_aft"]["phi_hub"] * T for T in T_N]),
+                             ("side_side", x_ss_m, v_ss_m_s, [tower["side_side"]["phi_roll_rad_m"] * -q for q in Q_gen_Nm])):
+            b = tower[key]
+            w = 2 * np.pi * b["f_Hz"]
+            a = [(f - 2 * b["zeta"] * b["m_kg"] * w * vv - b["m_kg"] * w * w * xx) / b["m_kg"] for f, vv, xx in zip(F, v, x)]
+            out["dv_fa" if key == "fore_aft" else "dv_ss"] = a
+        return {"dx_fa": v_fa_m_s, "dv_fa": out["dv_fa"], "dx_ss": v_ss_m_s, "dv_ss": out["dv_ss"]}
+
+    @staticmethod
+    def damper_gains(tower, dT_dbeta_N_rad, zeta_add_fa, zeta_add_ss):
+        return {"G_fa_deg_per_m_s": [40.0 * zeta_add_fa] * len(dT_dbeta_N_rad), "G_ss_Nm_per_m_s": -2.0e7 * zeta_add_ss}
+
+    @staticmethod
+    def notch_step(state, x, dt_s, omega_n_rad_s):
+        _ToyR.calls["notch"] += 1
+        return {"y": x}, {"n": 1}
+
+    @staticmethod
+    def fa_damper_step(state, a_fa_m_s2, pitch_deg, dt_s, params):
+        G = float(np.interp(pitch_deg, params["pitch_deg"], params["gain_deg_per_m_s"]))
+        return {"v_est_m_s": a_fa_m_s2, "dbeta_deg": G * a_fa_m_s2 if pitch_deg > params["on_deg"] else 0.0}, {}
+
+    @staticmethod
+    def ss_damper_step(state, a_ss_m_s2, generating, dt_s, params):
+        dq = min(max(params["gain_Nm_per_m_s"] * a_ss_m_s2, -params["limit_Nm"]), params["limit_Nm"])
+        return {"v_est_m_s": a_ss_m_s2, "dQ_Nm": dq if generating else 0.0}, {}
+
+
+def test_tower_damping_wiring_with_toy_functions():
+    from windviz.live import damping
+    tower = {"fore_aft": {"f_Hz": 0.3, "m_kg": 4.0e5, "zeta": 0.01, "phi_hub": 1.05},
+             "side_side": {"f_Hz": 0.3, "m_kg": 4.0e5, "zeta": 0.01, "phi_roll_rad_m": -0.02}}
+    dd = {"R": _ToyR, "tower": tower, "U_line": [12.0, 18.0, 24.0], "pitch_line": [1.0, 10.0, 20.0],
+          "slopes": [-3.0e6, -4.0e6, -5.0e6], "on_deg": 0.5, "corner_fa": 0.1, "limit_Nm": 4.0e5,
+          "corner_ss": 0.1, "omega_notch": 1.9}
+    src = damping.TowerDamping(_toy_dynamics_chain(), dd, _toy_dynamics_chain())
+    assert [i["key"] for i in src.inputs][-3:] == ["zfa", "zss", "notch"]
+    assert src.fa_params["gain_deg_per_m_s"] == pytest.approx([2.0] * 3)          # 40 x 0.05 (toy)
+    assert src.ss_params["gain_Nm_per_m_s"] == pytest.approx(-1.0e6)
+    # hooks: the damped turbine gets the dampers, the twin only the coupling to its tower top
+    assert src.base.hook is src and isinstance(src.twin_base.hook, damping._Coupling)
+    assert src.td.coupled and src.twin_td.coupled
+    for _ in range(20):
+        st = src.step()
+    v, td = st["values"], src.td
+    # your tower_rhs's acceleration = the modal equation's, from the step-07b state
+    w = 2 * np.pi * td.f[:2]
+    a_ref = (td.F[:2] - 2 * td.zeta[:2] * td.m[:2] * w * td.v[:2] - td.m[:2] * w * w * td.x[:2]) / td.m[:2]
+    assert src._accelerations() == pytest.approx(tuple(a_ref), rel=1e-9, abs=1e-12)
+    # fore-aft: pitch 2 deg > on-pitch, so dbeta = G a (toy); side-side: not generating (no power) -> 0
+    assert v["dbeta"] == pytest.approx(2.0 * v["v_fa_est"]) and v["dQ"] == 0.0
+    assert src.dbeta_deg == pytest.approx(v["dbeta"])
+    # the rotor's wind relative to the tower top
+    assert src.rotor_wind(10.0) == pytest.approx(10.0 - td.phi_hub * float(td.v[0]))
+    # coupled: zeta holds the structural part only; the expected value adds your aero_damping and the target
+    assert td.zeta[0] == pytest.approx(0.01)
+    assert v["zeta_fa_exp"] == pytest.approx(100 * (0.01 + 0.05 + 0.05))
+    # the twin runs beside it (same toy loads: same motion), and the comparison channels exist
+    assert v["x_fa_twin"] == pytest.approx(v["x_fa"]) and v["power_twin"] == 0.0
+    assert src.groups["fore-aft"]["gray"] == ["x_fa_twin"]
+    # controls: a target of 0 switches a damper off (your damper_gains rerun); the notch passes through your
+    # notch_step when on; sliders of the step below reach both turbines
+    src.set("zfa", 0.0)
+    assert src.fa_params["gain_deg_per_m_s"] == pytest.approx([0.0] * 3)
+    n0 = _ToyR.calls["notch"]
+    assert src.measure_speed(1.2) == pytest.approx(1.2) and _ToyR.calls["notch"] == n0 + 1
+    src.set("notch", 0.0)
+    assert src.measure_speed(1.2) == 1.2 and _ToyR.calls["notch"] == n0 + 1
+    src.set("imb", 5.0)
+    assert src.td.imb == 5.0 and src.twin_td.imb == 5.0
+
+
+def test_twin_of_rebuilds_an_independent_chain():
+    from windviz.live import damping
+
+    class Base:
+        def __init__(self, a, b=0):
+            self.a, self.b, self.n = a, b, 0
+
+    class Layer:
+        def __init__(self, inner, c):
+            self.inner, self.c = inner, c
+
+    base = Base(1, b=2)
+    base._ctor = (Base, (1,), {"b": 2})
+    base.n = 7                                            # state the copy must not share
+    top = Layer(base, "x")
+    top._ctor = (Layer, ("x",), {})
+    twin = damping.twin_of(top)
+    assert isinstance(twin, Layer) and twin.c == "x" and twin is not top
+    assert isinstance(twin.inner, Base) and twin.inner is not base
+    assert (twin.inner.a, twin.inner.b, twin.inner.n) == (1, 2, 0)

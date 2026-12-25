@@ -18,7 +18,9 @@ ch. 2 and 8):
     k_b(n) = m_q (2 pi f_flap(n))^2).
   Damping:
     tower fore-aft   zeta = zeta_s + YOUR aero_damping (Q) at the present wind, speed and pitch (the
-                     C_T row of the rotor's table at the present pitch), while the rotor runs
+                     C_T row of the rotor's table at the present pitch), while the rotor runs; from
+                     step 08 on, zeta_s only: the rotor then works in the wind relative to the tower
+                     top and the damping comes out of the thrust (damping.py)
     tower side-side  zeta = zeta_s only: the rotor hardly damps sideways (the lesson of family R)
     blade flap       zeta = ZETA_BLADE + c_aero / (2 m_q omega_b),  c_aero = integral of
                      dFn'/dU phi(r)^2 dr (N s/m) from YOUR BEM's section loads (family T):
@@ -33,13 +35,17 @@ ch. 2 and 8):
                      dT_k = -a (T/B) exp(-((theta_k - 180 deg) / 15 deg)^2 / 2) -- once per turn on
                      the blade (1P and its harmonics), B times per turn on the rotor (3P, 6P, ...):
                      a stand-in for tower shadow and wind shear (shear itself comes in step 09)
-    tower fore-aft   F_fa = T + sum dT_k + (3 / (2 H)) M_tilt,   M_tilt = sum dT_k r_T cos theta_k
+    tower fore-aft   F_fa = phi_hub (T + sum dT_k) + (3 / (2 H)) M_tilt,  M_tilt = sum dT_k r_T cos theta_k
+                     (phi_hub: the mode shape at the hub, from the turbine sheet's tower block that
+                     family R uses; 1 without it)
                      (a moment M at the top of a cantilever drives its first mode, shape
                      phi(z) = (3 (z/H)^2 - (z/H)^3) / 2, with the generalized force M phi'(H) =
                      3 M / (2 H); H the tower height).  The yaw moment sum dT_k r_T sin theta_k
                      twists the tower: left out.
-    tower side-side  F_ss = (3 / (2 H)) Q_aero + dS Omega^2 sin theta_1 (the rotor torque reacts on
-                     the tower top; dS (kg m) the imbalance's first moment, placed at blade 1)
+    tower side-side  F_ss = phi_roll (-Q_gen) + dS Omega^2 sin theta_1: the generator's reaction
+                     torque rolls the tower top (phi_roll, rad/m, from the same tower block, as in
+                     family R; -3 / (2 H) without it); dS (kg m) the imbalance's first moment,
+                     placed at blade 1
     blade k flap     F_k = k_b delta_qs (1 + dT_k / (T/B)): the static tip deflection of YOUR
                      tip_deflection (step 05) scaled with the blade's own thrust, so x_k = delta_qs
                      when nothing vibrates
@@ -52,7 +58,7 @@ ch. 2 and 8):
     M_root + kappa (x_1 - delta_qs), kappa = M_root / delta_tip at the design point (blade 1's own
     pitch error and passing load included); the tip-tower clearance of the blade nearest the tower;
     YOUR imbalance_response's predicted steady 1P side-side amplitude, drawn on top of the torque's
-    static side-side deflection (3 Q / (2 H k_ss)) beside the simulated sway.
+    static side-side deflection (phi_roll (-Q_gen) / k_ss) beside the simulated sway.
   Drawing: each blade bent by its own tip deflection (the design shape phi), blade 1 drawn with its
     pitch error, the tower inset's deflected line swaying with the mode (shape phi(z) above).
 Inputs: sliders imbalance (%), pitch error of blade 1 (deg), passing load (%), all 0 at the start.
@@ -101,6 +107,10 @@ class TurbineDynamics:
         self.ct_Z = np.asarray(ct["CT"], float)                        # (n_lambda, n_pitch)
         # modal masses (kg): fore-aft, side-side, then one flap mode per blade
         self.m = np.array([dyn["m_fa_kg"], dyn["m_ss_kg"]] + [dyn["m_q_kg"]] * self.B)
+        # lever arms of the rotor's loads on the tower modes (module header)
+        self.phi_hub = float(dyn.get("phi_hub", 1.0))
+        pr = dyn.get("phi_roll_rad_m")
+        self.phi_roll = float(pr) if pr is not None else -1.5 / self.H
         self.f_rpm, self.f_flap = np.asarray(dyn["rpm"], float), np.asarray(dyn["f_flap_Hz"], float)
         # the blade's static deflection shape at the design point (lambda*, pitch 0, rated tip speed)
         bl = self.bl
@@ -113,6 +123,20 @@ class TurbineDynamics:
         self.phi_sec = np.interp(np.asarray(bl.r_all) - bl.r_hub, s0, d0 / d0[-1])
         self.dr_sec = np.gradient(np.asarray(bl.r_all))               # section widths (m), approximate
         self.kappa = L0["M_root"] / d0[-1]                             # root moment per tip deflection (N m/m)
+        # step 06's statics per unit thrust (YOUR tower FE and tower-top moments, linear in T at a
+        # fixed wind): its loads are refreshed every 0.25 s, so the top deflection and base moment
+        # are carried to the present thrust with these slopes, every step
+        sl = self.sl
+        self.dw_dT = self.dM_dT = 0.0
+        if sl is not None and hasattr(sl, "_loads") and len(getattr(sl, "Ub", [])):
+            U_ref = 0.5 * float(sl.Ub[0] + sl.Ub[-1])                  # mid-range wind (m/s)
+            La, Lb = sl._loads(U_ref, 0.0, 0.0), sl._loads(U_ref, 1.0e6, 0.0)
+            self.dw_dT = (float(Lb["w"][-1]) - float(La["w"][-1])) / 1.0e6       # m/N
+            self.dM_dT = (float(Lb["Mz"][0]) - float(La["Mz"][0])) / 1.0e6       # N m/N
+        k_fa = float(self.m[0]) * (2 * math.pi * float(dyn["f_fa_Hz"])) ** 2
+        # FE over modal static compliance: the modal motion is shown on step 06's scale (the
+        # modal stiffness includes the foundation's give, the FE tower model may not)
+        self.s_fe = self.dw_dT * k_fa / self.phi_hub if self.dw_dT > 0 else 1.0
         pct_ice = 100.0 * dyn["S_ice_kgm"] / dyn["S_blade_kgm"]
         self.inputs = list(inner.inputs) + [
             {"key": "imb", "label": "rotor mass imbalance at blade 1, %% of a blade's first mass moment "
@@ -166,6 +190,10 @@ class TurbineDynamics:
             "root": {"label": "blade-1 root flap moment", "members": ["M_root", "M_root_dyn"], "names": ["quasi-static", "vibrating"]},
             "damping": {"label": "damping ratios", "members": ["zeta_fa", "zeta_flap"], "names": ["tower fore-aft", "blade flap"]}})
         self.imb = self.dpitch = self.pulse = 0.0
+        # True (set by step 08): the rotor works in the wind relative to the tower top, so the
+        # fore-aft aerodynamic damping comes from the thrust itself, not from zeta
+        self.coupled = False
+        self.zeta_aero = 0.0
         self.reset_dyn()
 
     # attribute handling as in sources.BladeLoads: the inner source does the simulating
@@ -231,7 +259,9 @@ class TurbineDynamics:
             ad = Qf.aero_damping(lambda_=self.ct_lam.tolist(), CT=self._ct_row(beta).tolist(), U_m_s=U,
                                  Omega_rad_s=Om, R_m=self.R, rho=self.rho, m_modal_kg=float(self.m[0]),
                                  f_Hz=self.dyn["f_fa_Hz"])
-            z[0] += max(0.0, float(np.ravel(ad["zeta_aero"])[0]))
+            self.zeta_aero = max(0.0, float(np.ravel(ad["zeta_aero"])[0]))
+            if not self.coupled:          # step 08 couples the rotor to the tower: no double count
+                z[0] += self.zeta_aero
             # blade flap: c_aero from the slope of your BEM's section loads (module header)
             lam = Om * self.R / U
             fn0 = self.bl._fn(lam, beta)
@@ -279,9 +309,11 @@ class TurbineDynamics:
         M_tilt = sum(d * self.r_T * math.cos(r) for d, r in zip(dT, rad))      # N m
         g = 1.5 / self.H                                               # phi'(H) of the cubic shape (1/m)
         tip_qs = st["defl_m"][-1] if st.get("defl_m") else 0.0         # static tip deflection (m)
-        F = [T + sum(dT) + g * M_tilt, g * Qa + self.dS * Om * Om * math.sin(rad[0])]
+        Qr = 1e6 * v.get("Q_gen", Qa / 1e6)                            # generator's reaction torque -Q_gen (N m)
+        F = [self.phi_hub * (T + sum(dT)) + g * M_tilt, self.phi_roll * Qr + self.dS * Om * Om * math.sin(rad[0])]
         F += [k[2 + j] * tip_qs * (1.0 + (dT[j] / Tb if Tb > 1.0 else 0.0)) for j in range(self.B)]
         F = np.array(F)
+        self.f, self.k_modal = f, k                                    # for the layers above (step 08)
         if self.x is None:                                             # start at rest under the load
             self.x, self.v, self.F = F / k, np.zeros_like(F), F
         h = self.dt_s
@@ -292,8 +324,15 @@ class TurbineDynamics:
         acc = (F - c * v1 - k * x1) / self.m
         self.x, self.v, self.F = x1, v1, F
         self.n += 1
+        # step 06's statics carried to the present thrust (set-up section)
+        L6 = self.sl.loads if self.sl is not None else None
+        if L6 is not None and "T_N" in L6:
+            w06 = float(L6["w"][-1]) + self.dw_dT * (T - L6["T_N"])           # m, YOUR FE's static top deflection
+            M06 = float(L6["Mz"][0]) + self.dM_dT * (T - L6["T_N"])           # N m, tower-base moment
+        else:
+            w06, M06 = v.get("tower_defl", 0.0), 1e6 * v.get("M_base", 0.0)
         # the tower-base moment, rigid and flexible, and the running DAF
-        Mqs = 1e6 * v.get("M_base", 0.0) + self.H * sum(dT) + M_tilt
+        Mqs = M06 + self.H * sum(dT) + M_tilt
         Mdyn = Mqs + self.H * (k[0] * x1[0] - F[0])
         self.hq.append(Mqs)
         self.hd.append(Mdyn)
@@ -301,14 +340,18 @@ class TurbineDynamics:
         if len(self.hq) > win:
             del self.hq[:len(self.hq) - win], self.hd[:len(self.hd) - win]
         if self.n % int(round(10.0 / h)) == 0 and len(self.hq) >= int(round(30.0 / h)):
-            r = self.Qf.dynamic_amplification(M_qs_Nm=self.hq, M_dyn_Nm=self.hd, m=4.0, n_eq=len(self.hq) * h)
-            self.daf = float(np.ravel(r["ratio"])[0])
-        w06 = v.get("tower_defl", 0.0)                                 # your FE's static top deflection (m)
+            try:                       # a steady wind has no cycles: the ratio is 0/0, keep the last
+                r = self.Qf.dynamic_amplification(M_qs_Nm=self.hq, M_dyn_Nm=self.hd, m=4.0, n_eq=len(self.hq) * h)
+                x = float(np.ravel(r["ratio"])[0])
+                self.daf = x if math.isfinite(x) else self.daf
+            except (ZeroDivisionError, FloatingPointError, ValueError):
+                pass
         tip = [float(x1[2 + j]) for j in range(self.B)]
         near = min(range(self.B), key=lambda j: abs(th[j] - 180.0))
         v.update({"a_fa": float(acc[0]), "a_ss": float(acc[1]),
-                  "x_fa": float(w06 + x1[0] - T / k[0]), "tower_defl": float(w06 + (F[0] - T) / k[0]),
-                  "x_ss": float(x1[1]), "x_ss_qs": float(F[1] / k[1]), "x_ss_1P": float(g * Qa / k[1] + self.x1P),
+                  "x_fa": float(w06 + self.s_fe * (x1[0] - self.phi_hub * T / k[0])),
+                  "tower_defl": float(w06 + self.s_fe * (F[0] - self.phi_hub * T) / k[0]),
+                  "x_ss": float(x1[1]), "x_ss_qs": float(F[1] / k[1]), "x_ss_1P": float(self.phi_roll * Qr / k[1] + self.x1P),
                   "M_base": Mqs / 1e6, "M_base_dyn": Mdyn / 1e6, "tip_dyn": tip[0],
                   "M_root_dyn": v.get("M_root", 0.0) + self.kappa * (tip[0] - tip_qs) / 1e6,
                   "DAF": self.daf, "zeta_fa": 100 * float(self.zeta[0]), "zeta_flap": 100 * float(self.zeta[2])})
@@ -325,4 +368,5 @@ class TurbineDynamics:
             zr = (z - z[0]) / (z[-1] - z[0])
             phi_t = 0.5 * (3 * zr ** 2 - zr ** 3)                      # cubic mode shape, 1 at the top
             st["tower"]["w"] = [round(float(w + (x1[0] - F[0] / k[0]) * p), 4) for w, p in zip(st["tower"]["w"], phi_t)]
+        self.Mdyn = Mdyn                                               # N m (step 08's comparison)
         return st

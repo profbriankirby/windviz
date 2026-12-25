@@ -32,7 +32,8 @@ CAPABILITIES = [
     ("dynamics", "the turbine vibrating: tower and blade modes in time (your Newmark), imbalance (ice/snow), "
                  "pitch error, the load lost passing the tower; the flexible tower's dynamic amplification",
      ["M", "N", "O", "P", "Q"], True),
-    ("tower_damping", "active tower damping on and off", ["R"], False),
+    ("tower_damping", "active tower damping: your fore-aft (pitch) and side-side (generator torque) dampers and "
+                      "the notch on the rotor speed, beside an undamped twin of the turbine", ["R"], True),
     ("ipc_yaw", "individual pitch and yaw: per-blade moments, yaw error", ["S", "U"], False),
     ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),
     ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),

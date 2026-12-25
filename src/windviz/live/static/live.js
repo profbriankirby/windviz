@@ -997,6 +997,11 @@ let chosen = [];                         // [{k, user}] in chart order; user: ch
 // Linked signals (setup.groups, e.g. the torques on the rotor): each keeps its own checkbox under its
 // family; checking one checks (and highlights) them all and plots them on ONE chart, item "g:<name>".
 const LINE_COLORS = ['#1f5f99', '#d35400', '#8e44ad', '#16a085'];
+const TWIN_GRAY = '#95a5a6';            // a group's "gray" members (step 08's undamped twin)
+// the line color of member k (index j among the chart's members) of group grp
+function memberColor(grp, k, j) {
+  return grp && (grp.gray || []).includes(k) ? TWIN_GRAY : LINE_COLORS[j % LINE_COLORS.length];
+}
 function groupOf(k) {
   for (const [name, gr] of Object.entries(setup.groups || {})) if (gr.members.includes(k)) return name;
   return null;
@@ -1014,7 +1019,8 @@ function syncChecks() {
     if (row) {
       row.classList.toggle('linked', on && item.startsWith('g:'));
       const j = membersOf(item).indexOf(cb.dataset.chan);
-      row.style.setProperty('--linecolor', on && item.startsWith('g:') ? LINE_COLORS[j % LINE_COLORS.length] : 'transparent');
+      const grp = item.startsWith('g:') ? setup.groups[item.slice(2)] : null;
+      row.style.setProperty('--linecolor', on && grp ? memberColor(grp, cb.dataset.chan, j) : 'transparent');
     }
   });
 }
@@ -1156,7 +1162,7 @@ function drawCharts() {
       let xt = L + 4;
       g.fillStyle = '#34495e'; g.fillText(head, xt, 16); xt += g.measureText(head).width;
       parts.forEach((txt, j) => {
-        g.fillStyle = LINE_COLORS[j % LINE_COLORS.length]; g.fillText(txt, xt, 16);
+        g.fillStyle = memberColor(grp, mem[j], j); g.fillText(txt, xt, 16);
         xt += g.measureText(txt + ' ').width;
       });
       g.fillStyle = '#34495e';
@@ -1191,7 +1197,7 @@ function drawCharts() {
       g.closePath(); g.fill();
     }
     extra.forEach(([k2, ep], j) => {                    // drawn first, under the main signal
-      const col = LINE_COLORS[(j + 1) % LINE_COLORS.length];
+      const col = memberColor(grp, k2, j + 1);
       if (grp && (grp.dots || []).includes(k2)) {       // as dots every 7 px: visible where lines overlap
         g.fillStyle = col;
         let xlast = -1e9;

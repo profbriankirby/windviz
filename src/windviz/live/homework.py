@@ -637,6 +637,13 @@ def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
                       k = 0.00675 + 0.3 exp(-0.32 R / 1 m),
                   rising linearly from 0 at the axis to mu_E at R/2, constant to the tip, so the
                   missing ice of the clean blade is a first moment S_ice = mu_E R^2 (1/12 + 3/8).
+      lever arms  how the rotor's loads drive the tower modes, from the turbine sheet's tower block
+                  in R's visible tower_rhs case (the same numbers family R uses):
+                      F_fa = phi_hub T          (phi_hub: the fore-aft mode shape at the hub, 1 at the
+                                                 tower top)
+                      F_ss = phi_roll (-Q_gen)  (phi_roll, rad/m: the top's roll per m of side-side
+                                                 deflection; the generator's reaction torque rolls it)
+                  without that case: phi_hub = 1, phi_roll = -1.5 / H (the slope of a cubic shape).
     Returns (dict, None) or (None, why)."""
     try:
         who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
@@ -658,6 +665,8 @@ def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
         m = np.asarray(blade_m, float)
         S_b = float(np.sum(0.5 * (m[1:] * r[1:] + m[:-1] * r[:-1]) * np.diff(r)))   # first mass moment (kg m), trapezoids
         c = np.asarray(chord_m, float)
+        tw = _case_named("R", "tower_rhs", who)
+        tw = tw["tower"] if tw is not None else None
         k_ice = 0.00675 + 0.3 * math.exp(-0.32 * R_m)
         mu = 700.0 * k_ice * c[-1] * (c[-1] + c.max())                  # kg/m
         S_ice = mu * R_m ** 2 * (1.0 / 12.0 + 3.0 / 8.0)                 # kg m
@@ -667,6 +676,59 @@ def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
                 "m_fa_kg": float(ad["m_modal_kg"]), "m_ss_kg": float(ir["m_modal_kg"]),
                 "zeta_tower": float(ir["zeta"]), "m_q_kg": float(cm["m_q_kg"]),
                 "S_blade_kgm": S_b, "S_ice_kgm": float(S_ice), "mu_ice_kg_m": float(mu),
-                "residual_pct": 100.0 * float(ir["dS_kgm"]) / S_b}, None
+                "residual_pct": 100.0 * float(ir["dS_kgm"]) / S_b,
+                "phi_hub": float(tw["fore_aft"]["phi_hub"]) if tw else 1.0,
+                "phi_roll_rad_m": float(tw["side_side"]["phi_roll_rad_m"]) if tw else None,
+                "tower_block": tw}, None
     except Exception as e:
         return None, "could not prepare the vibrating turbine (%s: %s)" % (type(e).__name__, e)
+
+
+def damping_data(pkg, turbine):
+    """Step 08: what active tower damping needs, from YOUR family-R functions and R's public visible
+    cases of this turbine (no course solution: your functions do the physics).
+
+      your functions  thrust_slope (dT/dbeta along the rated-power line, run once here on the visible
+                      case's wind speeds, pitches and table), damper_gains (the gains for a target
+                      added damping, run again whenever a target slider moves), notch_step,
+                      fa_damper_step and ss_damper_step (every plant step), tower_rhs (the
+                      tower-top accelerations the dampers measure)
+      settings        from R's visible cases (the values your homework gives): the fore-aft
+                      damper's on-pitch on_deg (it acts only above rated) and leaky-integrator
+                      corner; the side-side damper's torque limit and corner; the notch frequency
+                      (the fore-aft tower frequency); the turbine sheet's tower block
+    Returns (dict, None) or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "active tower damping needs a published turbine"
+        R = _module(pkg, "R")
+        need = ("tower_rhs", "thrust_slope", "damper_gains", "notch_step", "fa_damper_step", "ss_damper_step")
+        if R is None or any(not callable(getattr(R, f, None)) for f in need):
+            return None, "no %s (family R) in your windpower folder" % ", ".join(need)
+        from windviz import cases
+        ver = None
+        for v in cases.families()["R"]["versions"]:
+            if any(c["function"] == "thrust_slope" and who in c.get("name", "") for c in cases.visible(v)):
+                ver = v
+        if ver is None:
+            return None, "R's visible cases have no %s" % who
+        got = {}
+        for c in cases.visible(ver):
+            got.setdefault(c["function"], c["inputs"])
+        if not all(k in got for k in ("thrust_slope", "fa_damper", "ss_damper", "notch_filter", "tower_rhs")):
+            return None, "R's visible cases lack the %s's damper settings" % who
+        from windviz import grading
+        ts = grading.resolve_inputs(got["thrust_slope"], R)            # the table: your package's file
+        s = R.thrust_slope(**ts)
+        slopes = [float(x) for x in np.ravel(s["dT_dbeta_N_rad"])]
+        if len(slopes) != len(ts["pitch_deg"]) or not all(math.isfinite(x) for x in slopes):
+            return None, "your thrust_slope returned %d values for %d wind speeds" % (len(slopes), len(ts["pitch_deg"]))
+        fa, ss = got["fa_damper"]["params"], got["ss_damper"]["params"]
+        return {"R": R, "tower": got["tower_rhs"]["tower"], "U_line": list(ts["U_m_s"]),
+                "pitch_line": list(ts["pitch_deg"]), "slopes": slopes,
+                "on_deg": float(fa["on_deg"]), "corner_fa": float(fa["corner_rad_s"]),
+                "limit_Nm": float(ss["limit_Nm"]), "corner_ss": float(ss["corner_rad_s"]),
+                "omega_notch": float(got["notch_filter"]["omega_n_rad_s"])}, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your family-R functions failed (%s: %s)" % (type(e).__name__, e)

@@ -71,6 +71,10 @@ flap mode run in time by your newmark_modal, damped by your aero_damping; slider
 imbalance (ice or snow), a pitch error on blade 1 and the load each blade loses passing the tower,
 and the charts compare the flexible turbine with a rigid one, with your imbalance_response's
 predicted sway and your dynamic_amplification of the tower-base fatigue load.
+With R, your active tower damping acts on it: a fore-aft damper that pitches the blades with the
+tower-top velocity, a side-side damper that adds generator torque, and a notch on the rotor speed
+your controller sees, with an undamped twin of the whole turbine drawn in gray in the same wind;
+sliders set the target added damping of each damper and switch the notch.
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
 stretch their window with the speed.

@@ -112,9 +112,41 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
         else:
             out = (wrapped, out[1], out[2], out[3].replace("and the Campbell diagram (build-up step 07)",
                                                            "and the Campbell diagram, vibrating (build-up step 07b)"))
+    # step 08: active tower damping (your R) on the vibrating turbine, beside an undamped twin
+    from windviz.live import dynamics as _dyn
+    if top >= 8 and "tower_damping" in caps["on"] and layer(out[0], _dyn.TurbineDynamics) is not None:
+        wrapped, why = _damping(out[0], d, log or (lambda s: None))
+        if wrapped is None:
+            out[2].append(why + ": no active tower damping")
+        else:
+            out = (wrapped, out[1], out[2], out[3].replace(", vibrating (build-up step 07b)",
+                                                           ", vibrating, with active tower damping (build-up step 08)"))
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
+
+
+def _made(obj, cls, args, kwargs=None):
+    """Remember how a source layer was made (damping.twin_of rebuilds the chain from it)."""
+    obj.__dict__["_ctor"] = (cls, tuple(args), dict(kwargs or {}))
+    return obj
+
+
+def _damping(src, d, say):
+    """Step 08: wrap the step-07b source with active tower damping (damping.TowerDamping) and build
+    its undamped twin."""
+    from windviz.live import damping
+    say("preparing active tower damping: your thrust_slope along the rated-power line, then damper_gains, "
+        "and tower_rhs, notch_step, fa_damper_step, ss_damper_step every step (family R)")
+    dd, why = homework.damping_data(src.package_path, d["name"])
+    if dd is None:
+        return None, why
+    say("building the undamped twin of the whole turbine (your controller, loads and Newmark again)")
+    try:
+        twin = damping.twin_of(src)
+        return damping.TowerDamping(src, dd, twin), None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your family-R functions failed (%s: %s)" % (type(e).__name__, e)
 
 
 def layer(src, cls):
@@ -138,7 +170,8 @@ def _dynamics(src, d, sc, say):
                                       d["blade"]["chord_m"], sc["R_m"])
     if dyn is None:
         return None, why
-    return dynamics.TurbineDynamics(src, dyn, H_m=float(sl.z[-1] - sl.z[0])), None
+    H = float(sl.z[-1] - sl.z[0])
+    return _made(dynamics.TurbineDynamics(src, dyn, H_m=H), dynamics.TurbineDynamics, (dyn,), {"H_m": H}), None
 
 
 def _support_loads(src, d):
@@ -149,7 +182,7 @@ def _support_loads(src, d):
     fns, why = homework.support_functions(src.package_path, struct)
     if fns is None:
         return None, why
-    return sources.SupportLoads(src, struct, fns), None
+    return _made(sources.SupportLoads(src, struct, fns), sources.SupportLoads, (struct, fns)), None
 
 
 def _blade_loads(src, d, say):
@@ -165,7 +198,7 @@ def _blade_loads(src, d, say):
     bem, why = homework.section_tables(pkg, d["name"])
     if bem is None:
         return None, why
-    return sources.BladeLoads(src, struct, fns, bem), None
+    return _made(sources.BladeLoads(src, struct, fns, bem), sources.BladeLoads, (struct, fns, bem)), None
 
 
 def make_source_(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None):
@@ -322,8 +355,9 @@ def _supervised(pkg, d, R, B, caps, U, yaw_deg, say):
         g, _ = homework.generator_curve(pkg, sheet["torque_law"], Om)
         gen = (Om, g[0]) if g is not None else None
     region_fn = _region_fn(pkg, sheet) if gen is not None else None   # your E's region, per step
-    src = sources.SupervisedTurbine(R, B, sheet, table, ctl, bank=bank, ct=ct, schedule=S, U0=U, yaw_deg=yaw_deg,
-                                    region_fn=region_fn)
+    kw = dict(bank=bank, ct=ct, schedule=S, U0=U, yaw_deg=yaw_deg, region_fn=region_fn)
+    src = _made(sources.SupervisedTurbine(R, B, sheet, table, ctl, **kw), sources.SupervisedTurbine,
+                (R, B, sheet, table, ctl), kw)
     return (src, src.xy(gen)), None
 
 
@@ -332,7 +366,8 @@ FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (fam
                  "I": "your design loads (family I)", "J": "your blade sizing (family J)",
                  "K": "your drivetrain (family K)", "L": "your tower sizing (family L)",
                  "M": "your tower finite elements (family M)", "N": "your blade modes (family N)",
-                 "T": "your performance tables (family T)", "Q": "your forced response (family Q)"}
+                 "T": "your performance tables (family T)", "Q": "your forced response (family Q)",
+                 "R": "your active tower damping (family R)"}
 
 
 def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=True, ready=None):
@@ -361,6 +396,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     from windviz.live import dynamics
     if layer(src, dynamics.TurbineDynamics):   # step 07b: the vibrating turbine
         order = ("U", "power_MW", "x_fa", "a_fa", "M_base_dyn", "tip_dyn", "x_ss", "DAF", "zeta_fa")
+    from windviz.live import damping
+    if layer(src, damping.TowerDamping):       # step 08: the dampers beside the undamped twin
+        order = ("U", "power_MW", "x_fa", "x_ss", "pitch", "dQ", "M_base_dyn", "DEL_fa")
     first = [k for k in order if k in src.channels]
 
     def setup():

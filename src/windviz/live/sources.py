@@ -743,6 +743,13 @@ class SupervisedTurbine:
     falls below the restart speed.
     controller: homework.controller's result; table: the package's table (Cp, CQ, CT arrays);
     schedule: homework.steady_schedule's result or None (only for the chart curves).
+    hook (build-up step 08, None before): an object with measure_speed(Omega) -> the rotor speed
+    your controller is given (the notch filter of family R), and dbeta_deg, dQ_Nm, the active tower
+    dampers' increments added to your controller's pitch demand and generator torque (the sum is
+    clipped as your torque is: to [-Q_max, 0]), and rotor_wind(U) -> the wind the rotor works in,
+    relative to the moving tower top, U - phi_hub v_fa (family R's plant: the aerodynamic damping of
+    the fore-aft mode then comes out of the thrust, and the rotor speed feels the tower rocking).
+    The reported U stays the free wind.
     """
 
     GLIDE_M_S2 = 0.2                                         # fastest change of the mean wind (m/s per s)
@@ -758,6 +765,7 @@ class SupervisedTurbine:
         # region_fn(Omega, beta) -> your torque law's region (family E) at the present speed and
         # pitch; your controller reports only its mode, so this is shown beside it (None: not shown)
         self.region_fn = region_fn
+        self.hook = None                                     # step 08's tower dampers (class docstring)
         dr, op, sup = sheet["drivetrain"], sheet["operation"], sheet.get("supervisor", {})
         self.supervisor = dict(sup)                          # the sheet's supervisor data (for notes)
         self.J = float(dr["J_kg_m2"])                        # rotor + drivetrain inertia (kg m^2)
@@ -912,11 +920,17 @@ class SupervisedTurbine:
     def step(self):
         h, t = self.dt_s, self.t
         U, Un = self._winds(t)
+        hk = self.hook
+        Uf = U                                               # the free rotor-averaged wind (m/s)
+        if hk is not None and hasattr(hk, "rotor_wind"):     # step 08: the rotor works in the wind
+            U = hk.rotor_wind(U)                             # relative to the moving tower top
         # YOUR controller, once per step, on the exact measurements
-        cmd, self.ctl = self.fn(self.ctl, {"t_s": t, "dt_s": h, "Omega_rad_s": self.Om,
+        Om_meas = self.Om if hk is None else hk.measure_speed(self.Om)
+        cmd, self.ctl = self.fn(self.ctl, {"t_s": t, "dt_s": h, "Omega_rad_s": Om_meas,
                                            "pitch_deg": self.beta, "U_m_s": Un}, self.params)
-        self.Qg = min(max(float(cmd["Q_gen_Nm"]), -self.Qmax), 0.0)
-        self.dem = float(cmd["pitch_dem_deg"])
+        dQ, db = (0.0, 0.0) if hk is None else (hk.dQ_Nm, hk.dbeta_deg)
+        self.Qg = min(max(float(cmd["Q_gen_Nm"]) + dQ, -self.Qmax), 0.0)
+        self.dem = float(cmd["pitch_dem_deg"]) + db
         if not math.isfinite(self.dem):
             raise ValueError("your controller returned a pitch demand of %r" % self.dem)
         brake = bool(cmd.get("brake_on", False))
@@ -966,7 +980,7 @@ class SupervisedTurbine:
         else:
             ctv = self._lookup(self._grid, self._Z["CT"], lam, self.beta) if (run and "CT" in self._Z) else 0.0
         rpm = Om * 30.0 / math.pi
-        v = {"U": U, "U_nacelle": Un, "U_mean": self.U_mean, "Q_aero": self.q_aero(U, Om, self.beta) / 1e6,
+        v = {"U": Uf, "U_nacelle": Un, "U_mean": self.U_mean, "Q_aero": self.q_aero(U, Om, self.beta) / 1e6,
              "lambda": lam, "Cp": cp, "Q_brake": Qb / 1e6, "tip_speed": Om * self.R, "azimuth": self.psi,
              "f_3P": self.B * rpm / 60.0, "yaw": self.yaw, "power_MW": -self.Qg * Om * self.eta / 1e6,
              "rpm": rpm, "pitch": self.beta, "pitch_dem": self.dem, "Q_gen": -self.Qg / 1e6,
@@ -1330,7 +1344,7 @@ class SupportLoads:
         w = T * self.wF + Mfa * self.wM                               # m at the stations
         k = int(np.argmax(util))
         return {"M_bear": Mb, "vm": float(np.ravel(ss["von_mises_Pa"])[0]), "M_fa": Mfa, "M_ss": Mss,
-                "Mz": Mz, "sig": sig, "util": util, "k_util": k, "w": w,
+                "Mz": Mz, "sig": sig, "util": util, "k_util": k, "w": w, "T_N": float(T),
                 "Q_st": [Q / self.g_st ** j for j in range(1, self.n_st + 1)]}
 
     def _fixed_scales(self):
