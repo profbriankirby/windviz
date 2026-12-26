@@ -288,7 +288,7 @@ class TurbineDynamics:
     def step(self):
         st = self.inner.step()
         v = st["values"]
-        U, Om, beta = max(v.get("U", 0.0), 0.1), v.get("rpm", 0.0) * math.pi / 30.0, v.get("pitch", 0.0)
+        U, Om, beta = max(v.get("U_eff", v.get("U", 0.0)), 0.1), v.get("rpm", 0.0) * math.pi / 30.0, v.get("pitch", 0.0)
         T, Qa = 1e3 * v.get("thrust_kN", 0.0), 1e6 * v.get("Q_aero", 0.0)      # N, N m
         Fn = self.bl.loads["Fn"]
         sF = sum(Fn)

@@ -36,7 +36,8 @@ STEPS = {
     "07": ("the Campbell diagram", ["campbell_tower", "campbell_blades"]),
     "07b": ("the turbine vibrating", ["dynamics"]),
     "08": ("active tower damping", ["tower_damping"]),
-    "09": ("individual pitch and yaw", ["ipc_yaw"]),
+    "09": ("yaw control", ["yaw"]),
+    "09b": ("individual pitch control", ["ipc"]),
     "10": ("fatigue and cost", ["fatigue_cost"]),
     "11": ("a day hour by hour", ["time_lapse"]),
 }

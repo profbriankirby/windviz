@@ -60,18 +60,21 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
 
 
 def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, step=None,
-                sheet_changes=None):
+                sheet_changes=None, base_step=None):
     """make_source_ (below), remembering your package and families on the source (for serve's
     section inset, which uses your BEM when family T passes).  sheet_changes: None, or
     {"section.key": value} given to homework.turbine_sheet: a what-if on the turbine sheet your
-    torque law and controller read (steps 03-08)."""
-    out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, step, sheet_changes)
+    torque law and controller read (steps 03-08).  base_step (steps 09 on): the highest earlier
+    step stacked under the new layer (e.g. 6: loads but no vibration or twin, for speed); None: all."""
+    top_all = 99 if step is None else float(step)
+    lim = top_all if base_step is None else min(top_all, float(base_step))
+    out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, None if lim >= 99 else lim, sheet_changes)
     try:
         from windviz import student
         out[0].package_path = student.find(package)
     except Exception:
         out[0].package_path = None
-    top = 99 if step is None else float(step)          # 7.5 is step 07b
+    top = lim                                          # 7.5 is step 07b
     if (top >= 5 and "blade_loads" in caps["on"] and out[0].package_path is not None
             and isinstance(out[0], (sources.TorqueLoop, sources.SupervisedTurbine))):
         wrapped, why = _blade_loads(out[0], d, log or (lambda s: None))
@@ -124,6 +127,22 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
         else:
             out = (wrapped, out[1], out[2], out[3].replace(", vibrating (build-up step 07b)",
                                                            ", vibrating, with active tower damping (build-up step 08)"))
+    # step 09: yaw control (your U) on whatever turbine is below (steps 04-08)
+    if top_all >= 9 and "yaw" in caps["on"] and out[0].package_path is not None:
+        if layer(out[0], sources.SupervisedTurbine) is None:
+            out[2].append("yaw control needs your whole controller (step 04): no yaw control")
+        else:
+            from windviz.live import yaw as _yaw
+            (log or (lambda s: None))("preparing yaw control: your fit_cos_exponent on the yawed-BEM tables, "
+                                      "then industrial_step / pi_step every 0.5 s and yaw_metrics every 10 s (family U)")
+            yd, why = homework.yaw_data(out[0].package_path, d["name"])
+            if yd is None:
+                out[2].append(why + ": no yaw control")
+            else:
+                pkg_path = out[0].package_path
+                out = (_yaw.YawControl(out[0], yd, theta0=yaw_deg), out[1], out[2],
+                       re.sub(r" ?\(build-up step 0[0-9]b?\)$", "", out[3]) + ", with your yaw control (build-up step 09)")
+                out[0].package_path = pkg_path
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
@@ -423,6 +442,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
         sea = getattr(layer(src, damping.TowerDamping), "sea", None)
         if sea is not None and sea.Hs > 0:     # opening on a sea: its surface and the side-side DEL
             order = ("U", "power_MW", "eta", "x_ss", "F_wave", "dQ", "x_fa", "DEL_ss")
+    from windviz.live import yaw as _yaw
+    if layer(src, _yaw.YawControl):            # step 09: the wind direction and the nacelle
+        order = ("theta", "yaw_err", "yaw_rate", "power_MW", "cos_p", "U", "yaw_travel", "yaw_starts")
     first = [k for k in order if k in src.channels]
 
     def setup():

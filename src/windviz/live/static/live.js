@@ -1085,8 +1085,10 @@ function drawCharts() {
     const ch = mem.length === 1 ? c0 : {
       label: grp.label, sym: '', unit: c0.unit, levels: allLevels.length ? allLevels : undefined,
       max: Math.max(...mem.map((m) => setup.channels[m].max ?? -Infinity)),
+      min: Math.min(...mem.map((m) => setup.channels[m].min ?? Infinity)), span: c0.span,
       refs: mem.map((m) => setup.channels[m].ref).filter((r) => r), tick: c0.tick };
     if (ch.max === -Infinity) delete ch.max;
+    if (ch.min === Infinity) delete ch.min;
     const h = hist[mem[0]] || [];
     const bottom = idx >= firstBottom;
     g.setTransform(s, 0, 0, s, 0, 0);
@@ -1103,7 +1105,13 @@ function drawCharts() {
       hi = Math.max(hi, p[1], p.length > 2 ? p[3] : p[1]);
     }
     const levels = ch.levels;                           // a discrete state: fixed scale, a tick per level
-    if (levels) {
+    if (ch.span) {                                      // a compass angle (zero means nothing): a fixed span
+      let dlo = Infinity, dhi = -Infinity;              // centered on the data, in steps of 10
+      for (const [, ep] of extra) for (const p of ep) { dlo = Math.min(dlo, p[1]); dhi = Math.max(dhi, p[1]); }
+      for (const p of pts) { dlo = Math.min(dlo, p[1]); dhi = Math.max(dhi, p[1]); }
+      const c = isFinite(dlo) ? 10 * Math.round((dlo + dhi) / 20) : 0;
+      lo = c - ch.span / 2; hi = c + ch.span / 2;
+    } else if (levels) {
       const pad = 0.12 * (levels[levels.length - 1] - levels[0] || 1);
       lo = levels[0] - pad; hi = levels[levels.length - 1] + pad;
     } else {

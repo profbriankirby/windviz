@@ -766,6 +766,9 @@ class SupervisedTurbine:
         # pitch; your controller reports only its mode, so this is shown beside it (None: not shown)
         self.region_fn = region_fn
         self.hook = None                                     # step 08's tower dampers (class docstring)
+        # step 09's yaw (windviz.live.yaw sets them): the direction the wind comes from (deg; None:
+        # straight into the rotor) and your cos^p exponents (p power, q thrust) of the yaw loss
+        self.wind_from, self.yaw_pq = None, None
         dr, op, sup = sheet["drivetrain"], sheet["operation"], sheet.get("supervisor", {})
         self.supervisor = dict(sup)                          # the sheet's supervisor data (for notes)
         self.J = float(dr["J_kg_m2"])                        # rotor + drivetrain inertia (kg m^2)
@@ -924,6 +927,15 @@ class SupervisedTurbine:
         Uf = U                                               # the free rotor-averaged wind (m/s)
         if hk is not None and hasattr(hk, "rotor_wind"):     # step 08: the rotor works in the wind
             U = hk.rotor_wind(U)                             # relative to the moving tower top
+        # step 09: yaw error e = wrap(wind_from - nacelle position).  The rotor works in
+        # U_eff = U cos^(p/3) e, so P ~ U_eff^3 falls as cos^p e below rated; the thrust is scaled by
+        # cos^(q - 2p/3) e on top of U_eff^2, so it falls as cos^q e (family U's cos^p model)
+        tf = 1.0
+        if self.wind_from is not None and self.yaw_pq is not None:
+            p_, q_ = self.yaw_pq
+            c = max(math.cos(math.radians((self.wind_from - self.yaw + 180.0) % 360.0 - 180.0)), 0.0)
+            U = U * c ** (p_ / 3.0)
+            tf = c ** (q_ - 2.0 * p_ / 3.0) if c > 1e-6 else 0.0
         # YOUR controller, once per step, on the exact measurements
         Om_meas = self.Om if hk is None else hk.measure_speed(self.Om)
         cmd, self.ctl = self.fn(self.ctl, {"t_s": t, "dt_s": h, "Omega_rad_s": Om_meas,
@@ -986,13 +998,16 @@ class SupervisedTurbine:
              "rpm": rpm, "pitch": self.beta, "pitch_dem": self.dem, "Q_gen": -self.Qg / 1e6,
              "mode": self.mode, "brake_on": float(brake),
              "region": self.region_fn(Om, self.beta) if (self.region_fn is not None and Om > 0) else 0.0,
-             "thrust_kN": 0.5 * self.rho * math.pi * self.R ** 2 * U * U * ctv / 1e3}
+             "thrust_kN": 0.5 * self.rho * math.pi * self.R ** 2 * U * U * ctv * tf / 1e3}
+        if self.wind_from is not None:
+            v["U_eff"] = U                                   # the wind the rotor works in (step 09)
         v.update(section_state(self, U, Om, self.beta, ctv))
         self.U_target = min(max(self.U_target + self.ramp / 60.0 * h, 0.0), self.U_max)
         g = self.GLIDE_M_S2 * h
         self.U_mean += min(max(self.U_target - self.U_mean, -g), g)
         return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -om, "pitch_deg": [self.beta] * self.B,
-                "yaw_deg": self.yaw, "wind_from_deg": self.yaw, "values": v}
+                "yaw_deg": self.yaw, "wind_from_deg": self.yaw if self.wind_from is None else self.wind_from % 360.0,
+                "values": v}
 
     def xy(self, gen_curve=None):
         """x-y charts: the state against your steady curves (C) and your torque law (E), when
@@ -1202,7 +1217,7 @@ class BladeLoads:
         st = self.inner.step()
         v = st["values"]
         if self.n % self.k_update == 0 or self.loads is None:
-            U, Om, beta = v.get("U", 0.0), v.get("rpm", 0.0) * math.pi / 30.0, st["pitch_deg"][0]
+            U, Om, beta = v.get("U_eff", v.get("U", 0.0)), v.get("rpm", 0.0) * math.pi / 30.0, st["pitch_deg"][0]
             self.loads = self._loads(max(U, 0.1), Om, beta)
             self.hist.append(self.loads["M_root"])
             win = int(round(600.0 / self.update_s))                   # the last 10 min
@@ -1386,7 +1401,7 @@ class SupportLoads:
         st = self.inner.step()
         v = st["values"]
         if self.n % self.k_update == 0 or self.loads is None:
-            self.loads = self._loads(max(v.get("U", 0.0), 0.1), 1e3 * v.get("thrust_kN", 0.0), 1e6 * v.get("Q_aero", 0.0))
+            self.loads = self._loads(max(v.get("U_eff", v.get("U", 0.0)), 0.1), 1e3 * v.get("thrust_kN", 0.0), 1e6 * v.get("Q_aero", 0.0))
         self.n += 1
         L = self.loads
         v.update({"M_bear": L["M_bear"] / 1e6, "shaft_vm": L["vm"] / 1e6, "M_fa_top": L["M_fa"] / 1e6,

@@ -34,6 +34,8 @@
 | 9r | Step 08 resonance scenes (user, 2026-12-25: resonance from the pitch loop or the rotor speed). `homework.turbine_sheet(pkg, turbine, changes)` replaces GIVEN sheet values ({'section.key': value}, KeyError on a typo) before the student's functions read them; `make_source(..., sheet_changes=)` passes them to steps 03-08; the student's code is untouched. SPEED: rotor_speed_ref = 2 pi f_ss (sheet tower block) x RATIO_1P, torque-law Omega_rated in the same ratio, k = P_mech / Omega_rated^3 (region 2 still ends at rated power; it runs above lambda*), residual imbalance 0.5 %: IEA 15-MW 7.56 -> 10.44 rpm (tip 96 -> 132 m/s), 1P 0.1744 Hz on f_ss 0.1746 Hz; 14 m/s: side-side std 0.160 m twin vs 0.048 m damped, DEL ratio 0.29, power std 0.65 MW. PITCH: a live slider w_n (0.05-1.5 rad/s) reruns the student's controller_params on the changed sheet (`remake_controller`) and gives the same (step, params) to both turbines, each keeping its own state. 16 m/s, dampers off: fore-aft std 0.068 m at w_n 0.2, 0.15-0.26 m at 0.75, pitch-rate-limited collapse (power std 6-7 MW) at 0.8-1.1 rad/s (fore-aft mode 1.11 rad/s): negative aerodynamic damping from a loop that holds the torque against the tower's motion (Jonkman 2007; ROSCO keeps w_n below the tower mode). With a fast loop the student's notch (phase lag) and fore-aft damper make it worse (the damped turbine trips or reaches 0.41 m at w_n 0.75), so the scene opens with them off; family Q's expected aero damping (fixed pitch) cannot see the loop. Rated speed is a script parameter, not a slider (chart scales follow the sheet at build). |
 | 6 | Cases with a whole-turbine simulation (family H's closed loop) are run through the course's simulation module, vendored from the courseware (tools/vendor_course.py -> windviz.course); a family passes when every closed-loop case earns full marks | The dashboard needs the student's controller in the loop |
 | 9s | The build-up steps move into windviz as `steps/` (user, 2026-12-25: "put steps in windviz, one windviz"); one windviz, no per-step releases; the course block diagram highlights what each step adds and links to it. Plan: section 'Steps in windviz and the course map' below | A step script and the windviz it drives change together, so one repository keeps them matched; one clone, one README, one set of links for students |
+| 9t | Demonstration movies are Python (user, 2026-12-25): stylized, preset cases recorded as MP4 are made by `windviz.demo` in matplotlib, not by screen-capturing the live page.  The physics is shared (the same windviz.live sources, stepped without a browser); only the drawing is Python, and most of it exists (windviz.structure.turbine_movie, windviz.movie).  The live page stays the interactive explorer; a real-time browser recorder is optional and later.  Plan: section 'Demonstration movies (windviz.demo)' | Python gives a scripted timeline, side-by-side cases, whole-run knowledge (fixed axes, annotations ahead of events, slow motion), the course's axis-label typesetting, and scripts the user can edit; capturing the page would save only the turbine and inset drawings and still need a layout, presets and a timeline built into the page |
+| 9u | Step 09 is split (user, 2026-12-25): 09 YAW CONTROL (family U, capability yaw) and 09b INDIVIDUAL PITCH CONTROL (family S, capability ipc), as 07 / 07b.  Plan: section 'Steps 09 and 09b' | Yaw plays out over minutes (watch at 30-60 x), individual pitch once per revolution (watch at 1 x); each family unlocks its own layer |
 
 ## Layout
 
@@ -141,6 +143,144 @@ Open questions for the user (answered 2026-12-25: no screenshots; windviz_buildu
      not graded answers, or show the page with the unlocked layers only (no data) instead?
    - windviz_buildup after the move: keep it frozen locally (recommended), or delete it?
 
+## Steps 09 and 09b: yaw control and individual pitch control (plan, 2026-12-25; 09 built 2026-12-25)
+
+Before step 09 the wind always blows straight into the rotor (the compass's wind arrow follows the
+nacelle), uniform over the rotor, and the three blades share one collective pitch.
+
+Step 09 -- yaw control (family U; capability `yaw`; module windviz.live.yaw, class YawControl)
+- Base: the step-04 turbine (your whole controller, family H), with the quasi-static loads of
+  steps 05-06 when they pass.  The vibrating turbine and the dampers' twin (07b, 08) are left out by
+  default (BASE_STEP = 6 in the script): measured 2026-12-25 on the IEA 15-MW, the model alone runs at
+  about 460 x with BASE_STEP 4, 80 x with 6 and 20 x with 8 (two turbines with Newmark), and the page
+  achieved 23 x with 6, so the step opens at 20 x.  BASE_STEP = 8 keeps the vibration and the twin (the
+  twin then follows the same wind direction and heading).
+- Wind direction (from), theta(t) = theta_mean + turb x sigma_theta(U) x f(t):
+  f(t)       the nacelle wind-direction history of family U's public visible case (20 min at 0.5 s,
+             8 m/s, made by the course's synthetic direction model: IEC lateral turbulence with
+             sigma_v = 0.8 sigma_u and Kaimal spectrum, plus slow drifts), normalized to zero mean
+             and unit standard deviation, looped with a 10 s cross-fade
+  sigma_theta(U) = atan(0.8 sigma_1(U) / U)  (IEC 61400-1 normal turbulence, class B, as the
+             speed turbulence of steps 03-08)
+  theta_mean the slider 'wind direction (from)'; a change glides at 0.5 deg/s (a frontal shift of
+             20 deg takes 40 s).  Scheduled changes (time, input, value) in the script for the
+             opening scene.
+- Yaw error e = wrap(theta - phi_nac) in (-180, 180] deg.
+- Effect on the rotor (family U's cos^p model with YOUR fit_cos_exponent on the visible yawed-BEM
+  tables): the rotor works in the wind U_eff = U cos^(p/3)(e), so below rated the power falls as
+  cos^p(e) (P ~ U^3 at the optimal tip-speed ratio) and above rated your pitch loop makes it up;
+  the thrust is the table thrust at U_eff times cos^(q - 2p/3)(e), so it falls as cos^q(e).  The
+  loads of steps 05-06 use U_eff and that thrust.  (Simplification, stated on the page: the
+  per-blade, azimuth-dependent loads of yaw and shear come in step 09b.)
+- Yaw controller: YOUR industrial_step or pi_step (selector: 0 manual = the nacelle slider,
+  1 industrial, 2 PI), sampled every 0.5 s on the measured (nacelle) direction, with the settings
+  of family U's visible cases; the nacelle turns at the commanded rate:
+  phi_nac' = rate (deg/s), held between samples.
+- Running score: YOUR yaw_metrics every 10 s on the last 10 min: mean power ratio cos^p(e), yaw
+  travel, drive starts, time yawing, rms error.
+- New signals: wind direction and nacelle position (one chart, unwrapped, fixed span), yaw error
+  and your filtered error, yaw rate, cos^p(e) and its 10-min mean, yaw travel, starts, time
+  yawing; the rotor wind U_eff in the wind group.  The compass shows the wind (blue) apart from
+  the nacelle.
+- Opening scene: the wind where your schedule reaches rated speed (region 2, where yaw error
+  costs most), the industrial controller, a 20 deg wind shift at 30 s, viewed at 20 x.  BUILT 2026-12-25 (steps/09_yaw_control.py).
+
+Step 09b -- individual pitch control (family S; capability `ipc`; planned)
+- Wind over the rotor: vertical shear (power law, slider for the exponent, default 0.2), the yaw
+  misalignment of step 09, and the turbulence's slow vertical and horizontal gradients (family S's
+  plant), so each blade sees its own wind as it turns.
+- Each blade's root flap moment from YOUR flap_sensitivity (dM/dU, dM/dbeta per blade, family S's
+  linearized plant); YOUR coleman gives the tilt and yaw moments; YOUR ipc_step (with ipc_gains,
+  inverse_coleman inside) returns the three pitch offsets added to your collective demand; the
+  blades are drawn with their own pitch.
+- Signals: the three root moments (one chart), tilt and yaw moments, the three pitches with the
+  collective, your 1P amplitude and DEL (load_1p) with and without IPC; an IPC on/off switch.
+- Opening scene: strong shear (exponent 0.3) and a 10 deg yaw error, IPC off then on, at 1 x.
+- Before building: check that family S's plant is material students are given (as family H's
+  plant in windviz.course), else write the plant here from its published equations.
+
+## Demonstration movies (windviz.demo) (plan, 2026-12-25; not built)
+
+Goal: short, stylized movies that demonstrate one effect in a preset case -- ice imbalance at
+rated wind, the tower resonance from the pitch loop, a damper switched on, a start-up in a gust --
+with the screen given to the output (the turbine and a few chosen charts), not to controls.
+Interactive exploration stays in the live page (decisions 9a-9s); demo movies are recorded,
+reproducible and edited as Python scripts (decision 9t).
+
+1. Run, then draw (two passes)
+   - Pass 1, simulate: build the step's source exactly as the live view does (live.build,
+     make_source, the step's layers), apply the case (wind, turbulence, yaw, sea, ice, scene
+     presets of decision 9r) and step it at its own time step with no browser and no clock.
+     Every channel is stored each frame as a plain record (dict of numpy arrays: t_s and one
+     array per channel, plus the rotor azimuth and the blade and tower displacements the
+     drawing needs), saved as JSON or .npz so a movie can be redrawn without rerunning.
+   - Pass 2, draw: matplotlib draws each frame from the record and windviz.movie writes the
+     MP4 (imageio-ffmpeg, H.264, temporary name then rename).  Because the whole run is known
+     before drawing: fixed axes from the full run (zero-based for magnitudes, the course's
+     "name $symbol$ [unit]" labels), traces with a fading trail, annotations that appear just
+     before an event, any frame rate and resolution, slow motion of chosen intervals.
+   - Run in background-friendly batches; print a 5-30 line narrative (case, the key numbers
+     of the run, frames written, the movie path).
+
+2. Timeline (events in the script's parameter block)
+   - A list of (time s, action): set a slider or input (mean wind, turbulence, ice mass, a
+     damper on/off, the resonance preset), a gust, a fault or stop button; plus display
+     events: slow motion from t1 to t2 at factor k, a caption shown from t1 to t2, a
+     highlight on a chart or on the turbine.  Physics events act in pass 1, display events in
+     pass 2.
+   - Side by side: two (or more) cases simulated with the same turbulence seed and drawn in
+     one frame (clean / iced, damped / undamped, region 2 / region 3), each labeled.
+
+3. Layouts (a few named templates, chosen per movie)
+   - "hero": the turbine large (side or 3/4 view), two to four charts beneath on one time axis,
+     a title and caption line; no controls.
+   - "compare": two turbines side by side, their charts overlaid in two colors.
+   - "inset": the turbine with the aerodynamics or bending inset enlarged beside it.
+   - Size and aspect set in the script (default 1920 x 1080, 30 fps).
+
+4. Drawing pieces (the only code that duplicates the page)
+   - Turbine: windviz.structure.turbine_movie's to-scale drawing (tower, nacelle, hub, blades
+     with chord and twist), extended to be driven by a recorded run (azimuth, rotor speed,
+     blade and tower motion, yaw) and to show the energy-flow dots (decision 9i).
+   - Time charts: matplotlib, fixed scales as in decision 9h (C_P 0-0.6 with the Betz value,
+     power 0-1.2 rated, design-value lines, groups co-plotted with their colors).
+   - Insets, ported from live.js: the section at 2/3 R (U, Omega r, U_rel, the swirl
+     component, Fn' and Ft' to scale, the zero-pitch line at the local twist) and blade 1's
+     bending (loads, bent shape at true or exaggerated scale, clearance, cap stress, shear
+     force).
+   - Keep the drawings pure functions of (record, frame index, style) so the same frame can be
+     written as a still (PNG/PDF) for lecture slides and the homework.
+
+5. Files and interface
+   - `src/windviz/demo/`: record.py (pass 1), timeline.py, layouts.py, draw_turbine.py,
+     draw_charts.py, draw_insets.py, __init__.py (`demo.record(...)`, `demo.render(...)`).
+   - `demos/`: one short script per movie, parameters at the top (STEP, TURBINE, CASE,
+     TIMELINE, LAYOUT, CHANNELS, SECONDS, FPS, SIZE, OUT), using the step's package lookup
+     (steps.package_for, local_packages.json).  Movies are written to `outputs/demos/`
+     (gitignored).
+   - Unlocking as in the live view: a demo uses only the layers the package unlocks and says
+     what it left out.
+
+6. Public-repository rule
+   - The demo code is public and uses only the student's own functions, as the live view
+     does.  Movies made with an instructor package (the course solutions) are instructor
+     material: they stay in outputs/ and are shared only by the user's choice, never
+     committed to windviz.
+
+7. Checks
+   - Unit tests with toy functions: the record has every channel at every frame; a timeline
+     event changes the run at its time; layouts draw a frame without error at small size;
+     a short movie (2 s) is written and has the expected frame count.
+   - Cross-check: one frame of the hero layout against the live page's numbers at the same
+     simulated time (same case and seed).
+
+Cost: matplotlib frames with a full turbine may take about 0.1-0.5 s each (estimate, not
+measured), so a 60 s movie at 30 fps takes several minutes; acceptable for scripts run once.
+
+First movies (proposed): step 08's ice imbalance at rated wind (hero layout, then damper on);
+step 08's resonance scene (compare: damped / undamped); step 04's start-up in a gust (hero
+with the supervisor mode and torque-law region).
+
 ## Queue
 - Live view build-up (decision 9b): 02 steady operating point (C; thrust with T) done 2026-12-23; 03 your torque law in
   turbulence, real-time loop (C, E) done 2026-12-23; 04 start-up and shut-down, your whole controller (E-H) done
@@ -148,5 +288,5 @@ Open questions for the user (answered 2026-12-25: no screenshots; windviz_buildu
   07 M-Q dynamics; 08 R; 09 S, U; 10 Q, AA, V.  Earlier plan for 05: the
   signal menu for everything so far; 06 loads, root strain, tower motion (I, J, N, R; turbine_dynamics
   for instructor runs); 07 IPC and yaw (S, U); 08 running fatigue and cost (Q, AA); 09 a day hour by
-  hour from SCADA (V).  Also: record the canvas as a movie; `windviz live` on the command line.
+  hour from SCADA (V).  Also: demonstration movies (windviz.demo, decision 9t; a real-time browser recorder optional later); `windviz live` on the command line.
 - Later releases: the remaining tdyn movies, PyVista 3-D.

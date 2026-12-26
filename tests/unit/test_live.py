@@ -927,3 +927,106 @@ def test_tower_damping_pitch_loop_slider_reaches_both_turbines():
     assert made[-1] == 1.5
     plain = damping.TowerDamping(_toy_dynamics_chain(), dd, _toy_dynamics_chain())
     assert plain.wn is None and "wn" not in [i["key"] for i in plain.inputs]
+
+
+# ---------------------------------------------------------------------------
+# 12. Step 09: yaw control (decision 9u) with TOY family-U functions (not the course's)
+# ---------------------------------------------------------------------------
+TOY_U = '''
+import math
+def fit_cos_exponent(gamma_deg, ratio, max_deg):
+    # least squares of log(ratio) = p log(cos gamma) through the origin
+    x = [math.log(math.cos(math.radians(g))) for g, r in zip(gamma_deg, ratio) if 0 < abs(g) <= max_deg]
+    y = [math.log(r) for g, r in zip(gamma_deg, ratio) if 0 < abs(g) <= max_deg]
+    return {"p": sum(a * b for a, b in zip(x, y)) / sum(a * a for a in x)}
+def _err(theta_deg, yaw_deg):
+    return (theta_deg - yaw_deg + 180.0) % 360.0 - 180.0
+def industrial_step(state, theta_deg, yaw_deg, dt_s, params):
+    e = _err(theta_deg, yaw_deg)
+    r = math.copysign(params["rate_deg_s"], e) if abs(e) > 5.0 else 0.0
+    return {"rate_deg_s": r, "error_f_deg": e}, state
+def pi_step(state, theta_deg, yaw_deg, dt_s, params):
+    e = _err(theta_deg, yaw_deg)
+    return {"rate_deg_s": max(-params["rate_deg_s"], min(params["rate_deg_s"], 0.05 * e)), "error_f_deg": e}, state
+def yaw_metrics(error_deg, rate_deg_s, dt_s, p):
+    c = [max(math.cos(math.radians(e)), 0.0) ** p for e in error_deg]
+    return {"power_ratio_mean": sum(c) / len(c), "yaw_travel_deg": sum(abs(r) for r in rate_deg_s) * dt_s,
+            "n_starts": 0, "time_yawing_s": sum(dt_s for r in rate_deg_s if r != 0.0), "error_rms_deg": 0.0}
+'''
+
+
+def test_yaw_wrap_and_direction_scaling():
+    """wrap() maps to (-180, 180]; the wind direction wanders less in strong wind:
+    sigma_theta = atan(0.8 sigma_1 / U), sigma_1 = 0.14 (0.75 U + 5.6)."""
+    from windviz.live import yaw
+    assert yaw.wrap(190.0) == pytest.approx(-170.0) and yaw.wrap(-190.0) == pytest.approx(170.0)
+    assert yaw.wrap(180.0) == pytest.approx(180.0) and yaw.wrap(540.0) == pytest.approx(180.0)
+    assert yaw.sigma_theta(8.0) == pytest.approx(np.arctan(0.8 * 0.14 * (0.75 * 8 + 5.6) / 8.0))
+    assert yaw.sigma_theta(20.0) < yaw.sigma_theta(8.0)
+
+
+def test_yaw_control_turns_the_nacelle_and_costs_power(tmp_path):
+    """With the toy U functions in the package: homework.yaw_data fits p and q on the visible tables
+    and checks the controllers; YawControl turns the nacelle after a wind shift at the controller's
+    rate until the error is inside its band; the rotor works in U cos^(p/3) e; manual mode holds the
+    nacelle; a scheduled change acts at its time."""
+    from windviz.live import homework, yaw
+    pkg = _package_h(tmp_path, TOY_H)
+    (pkg / "yaw.py").write_text(TOY_U)
+    yd, why = homework.yaw_data(str(pkg), "NREL5MW")
+    assert yd is not None, why
+    assert 2.0 < yd["p"] < 4.5 and 0.5 < yd["q"] < 2.5            # the yawed-BEM tables: p about 3, q about 1.2-1.6
+    assert yd["dt_s"] == 0.5 and len(yd["direction"]) > 1000
+    d, sc, _, _ = live.build("NREL5MW")
+    caps = dict(_caps_with_steady())
+    caps["on"] = caps["on"] + ["torque_control", "start_stop", "yaw"]
+    caps["passed"] = ["C", "E", "F", "G", "H", "U"]
+    src, xy, notes, label = live.make_source(d, sc, caps, str(pkg), U=8.0, yaw_deg=200.0, step=9)
+    yc = live.layer(src, yaw.YawControl)
+    assert yc is not None, notes
+    assert "build-up step 09" in label
+    for k in ("theta", "phi_nac", "yaw_err", "yaw_rate", "cos_p", "cos_p_mean", "yaw_travel", "U_eff"):
+        assert k in src.channels
+    json.dumps({"ch": src.channels, "g": src.groups, "in": src.inputs})
+    src.set("turb", 0.0)                                         # no wandering: the shift alone
+    for _ in range(int(400.0 / src.dt_s)):                       # start up (toy controller)
+        v = src.step()["values"]
+    assert v["yaw_err"] == pytest.approx(0.0, abs=1e-9) and v["U_eff"] == pytest.approx(v["U"])
+    src.set("wind_dir", 230.0)                                      # +30 deg, glides at 0.5 deg/s
+    for _ in range(int(20.0 / src.dt_s)):
+        v = src.step()["values"]
+    assert v["yaw_rate"] == pytest.approx(yd["industrial"]["rate_deg_s"])   # the drive runs at its fixed rate
+    e = v["yaw_err"]
+    assert v["U_eff"] == pytest.approx(v["U"] * np.cos(np.radians(e)) ** (yd["p"] / 3.0), rel=1e-6)
+    assert v["cos_p"] == pytest.approx(np.cos(np.radians(e)) ** yd["p"])
+    for _ in range(int(300.0 / src.dt_s)):
+        v = src.step()["values"]
+    assert abs(v["yaw_err"]) <= 5.0 + 1e-6 and v["yaw_rate"] == 0.0     # inside the toy's band, stopped
+    assert v["phi_nac"] == pytest.approx(230.0, abs=5.0 + 1e-6) and v["yaw_travel"] > 20.0
+    src.set("ctl", 0)                                            # manual: the nacelle holds
+    src.set("wind_dir", 260.0)
+    yaw0 = yc.base.yaw
+    for _ in range(int(100.0 / src.dt_s)):
+        v = src.step()["values"]
+    assert yc.base.yaw == yaw0 and v["yaw_err"] == pytest.approx(260.0 - yaw0, abs=1e-6)
+    yc.ctl0 = 2                                                  # a scheduled shift with the PI
+    yc.reset_yaw()
+    yc.schedule = [(5.0, "wind_dir", 210.0)]
+    for _ in range(int(4.0 / src.dt_s)):
+        src.step()
+    assert yc.theta_target == pytest.approx(200.0)
+    for _ in range(int(2.0 / src.dt_s)):
+        src.step()
+    assert yc.theta_target == pytest.approx(210.0)
+
+
+def test_yaw_falls_back_without_family_u(tmp_path):
+    """No yaw.py in the package: the step-04 turbine runs, with a note saying why."""
+    from windviz.live import yaw
+    pkg = _package_h(tmp_path, TOY_H)
+    d, sc, _, _ = live.build("NREL5MW")
+    caps = dict(_caps_with_steady())
+    caps["on"] = caps["on"] + ["torque_control", "start_stop", "yaw"]
+    src, _, notes, _ = live.make_source(d, sc, caps, str(pkg), U=8.0, step=9)
+    assert live.layer(src, yaw.YawControl) is None and isinstance(src, sources.SupervisedTurbine)
+    assert any("no yaw control" in n for n in notes)

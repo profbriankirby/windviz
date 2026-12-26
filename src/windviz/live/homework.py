@@ -42,6 +42,10 @@ Functions (each returns (result, None) or (None, why); none of them raises):
                                       blade_campbell over a sweep of rotor speeds (flap and edge
                                       lines), coleman at each speed (whirl seen from the nacelle),
                                       nP_crossings of every line with the rotor orders
+  yaw_data(pkg, turbine)              family U for step 09: your fit_cos_exponent on the visible
+                                      yawed-BEM tables (p, q), industrial_step, pi_step and
+                                      yaw_metrics checked once, the visible controller settings and
+                                      the nacelle wind-direction history
   controller(pkg, sheet, table)       family H, controller_params(sheet, table) and
                                       controller_step(state, meas, params): your whole controller
                                       (your E, F and G inside), checked on a few steps at rest
@@ -798,3 +802,59 @@ def wave_shape(pkg, turbine):
                 "D_m": D_wl}, None
     except Exception as e:
         return None, "could not build the support's shape (%s: %s)" % (type(e).__name__, e)
+
+
+def yaw_data(pkg, turbine):
+    """Step 09: what yaw control needs, from YOUR family-U functions and U's public visible cases of
+    this turbine (no course solution: your functions do the physics).
+
+      your functions  fit_cos_exponent (run here on the visible yawed-BEM tables: p for the power,
+                      q for the thrust), industrial_step and pi_step (checked on a few samples here,
+                      then called every 0.5 s), yaw_metrics (the running score)
+      settings        from U's visible yaw_run cases: the industrial and PI controllers' settings,
+                      the sample interval, and the 20-min nacelle wind-direction history (8 m/s)
+    Returns ({"p", "q", "industrial", "pi", "dt_s", "direction", "industrial_step", "pi_step",
+    "yaw_metrics"}, None) or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "yaw control needs a published turbine"
+        U = _module(pkg, "U")
+        need = ("fit_cos_exponent", "industrial_step", "pi_step", "yaw_metrics")
+        if U is None or any(not callable(getattr(U, f, None)) for f in need):
+            return None, "no %s (family U) in your windpower folder" % ", ".join(need)
+        from windviz import cases
+        got = None
+        for v in cases.families()["U"]["versions"]:
+            cs = cases.visible(v)
+            if any(c["function"] == "fit_cos_exponent" and who in c.get("name", "") for c in cs):
+                got = cs
+        if got is None:
+            return None, "U's visible cases have no %s" % who
+        fits = [c["inputs"] for c in got if c["function"] == "fit_cos_exponent"]
+        runs = [c["inputs"] for c in got if c["function"] == "yaw_run" and float(c["inputs"].get("yaw0_deg", 0.0)) == 0.0]
+        ind = next((r for r in runs if r["controller"] == "industrial"), None)
+        pi = next((r for r in runs if r["controller"] == "pi"), None)
+        if len(fits) < 2 or ind is None or pi is None:
+            return None, "U's visible cases lack the %s's yaw tables or controller settings" % who
+        pq = []
+        for f in fits[:2]:                                     # the power table, then the thrust table
+            x = float(U.fit_cos_exponent(**f)["p"])
+            if not (math.isfinite(x) and 0.0 < x < 10.0):
+                return None, "your fit_cos_exponent returned p = %r" % x
+            pq.append(x)
+        dt = float(ind["dt_s"])
+        for name, r in (("industrial_step", ind), ("pi_step", pi)):
+            s = None
+            for k in range(4):                                 # a few samples with a 20 deg error
+                out, s = getattr(U, name)(s, 20.0, 0.0, dt, dict(r["params"]))
+                if not math.isfinite(float(out["rate_deg_s"])) or not math.isfinite(float(out["error_f_deg"])):
+                    return None, "your %s returned %r" % (name, out)
+        m = U.yaw_metrics([10.0, 5.0, 0.0, -5.0], [0.3, 0.3, 0.0, 0.0], dt, pq[0])
+        if not math.isfinite(float(m["power_ratio_mean"])):
+            return None, "your yaw_metrics returned %r" % m
+        return {"p": pq[0], "q": pq[1], "industrial": dict(ind["params"]), "pi": dict(pi["params"]), "dt_s": dt,
+                "direction": [float(x) for x in ind["theta_deg"]], "industrial_step": U.industrial_step,
+                "pi_step": U.pi_step, "yaw_metrics": U.yaw_metrics}, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your family-U functions failed (%s: %s)" % (type(e).__name__, e)
