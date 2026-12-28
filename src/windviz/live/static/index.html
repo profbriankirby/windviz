@@ -24,7 +24,13 @@
   <canvas id="inset" hidden title="the blade section at 2/3 R, seen from the tip: velocities and forces"></canvas>
   <canvas id="inset2" hidden title="blade 1 pointing down, seen from the side: loads, bent shape, clearance"></canvas>
   <div id="insetsel" hidden title="what the inset shows">
-    <button data-inset="aero" title="the blade section at 2/3 R: velocities and forces">aerodynamics</button><button data-inset="bend" title="blade 1 as a beam: loads, bent shape, stress and shear">bending</button><button data-inset="tower" title="the tower from the side: bent shape (exaggerated), bending moment, buckling utilization">tower</button><button data-inset="campbell" title="the Campbell diagram: natural frequencies against rotor speed, the rotor orders 1P, 3P, 6P, 9P and their crossings">Campbell</button>
+    <button data-inset="aero" title="the blade section at 2/3 R: velocities and forces">aerodynamics</button><button data-inset="bend" title="blade 1 as a beam: loads, bent shape, stress and shear">bending</button><button data-inset="tower" title="the tower from the side: bent shape (exaggerated), bending moment, buckling utilization">tower</button><button data-inset="campbell" title="the Campbell diagram: natural frequencies against rotor speed, the rotor orders 1P, 3P, 6P, 9P and their crossings">Campbell</button><button data-inset="ipc" title="individual pitch control: the rotor seen from upwind, and blade 1 through one turn">IPC</button>
+  </div>
+  <div id="ipcq" hidden title="what the rotor map shows">
+    <button data-q="Un" title="the local wind at each point of the rotor: its departure from the mean around that ring">wind</button><button data-q="alpha" title="the angle of attack: its departure from the mean around that ring">angle of attack</button><button data-q="Fn" title="the normal force per unit span Fn': its departure from the mean around that ring">load</button><button data-q="db" title="the pitch offset of the blade passing (your ipc_step)">pitch offset</button>
+  </div>
+  <div id="ipcrad" hidden title="the radius of the one-turn panel">
+    <label>r/R <input id="ipcr" type="range" min="0.2" max="0.98" step="0.01" value="0.67"> <span id="ipcrv">0.67</span></label>
   </div>
   <canvas id="compass" width="96" height="96" title="north (red) and the wind (blue arrow: where it blows to)"></canvas>
   <div id="views">

@@ -404,12 +404,19 @@ function sizeInset() {
   // the narrow stress and shear panels at the LOWER RIGHT (#inset), both the same height so their
   // height axes line up, clear of the turbine in the middle.  The selector sits under the right one.
   const ins = $('inset'), ins2 = $('inset2');
-  const bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower) || (insetMode === 'campbell' && setup.campbell)));
+  const bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower) || (insetMode === 'campbell' && setup.campbell)
+                            || (insetMode === 'ipc' && setup.ipc)));
+  const ipcv = !!(bend && insetMode === 'ipc');
   // height: at most 330 px, and short enough to stay below the readout at the top left
   const up = 104, w = (bend && insetMode === 'campbell') ? 300 : 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
   ins.style.width = Math.round(w * K) + 'px'; ins.style.height = Math.round(h * K) + 'px';
   ins.style.bottom = Math.round(up * K) + 'px';
-  ins2.style.width = Math.round(175 * K) + 'px'; ins2.style.height = Math.round(h * K) + 'px';
+  ins2.style.width = Math.round((ipcv ? 205 : 175) * K) + 'px'; ins2.style.height = Math.round(h * K) + 'px';
+  // the IPC view's controls: the map's quantity under the left panel, the radius above the right one
+  const q = $('ipcq'), rd = $('ipcrad');
+  q.hidden = rd.hidden = !ipcv;
+  q.style.bottom = Math.round((up - 26) * K) + 'px'; q.style.fontSize = (13 * K).toFixed(1) + 'px';
+  rd.style.bottom = Math.round((up + h - 24) * K) + 'px';   // inside the right panel's top line rd.style.fontSize = (13 * K).toFixed(1) + 'px';
   ins2.style.bottom = Math.round(up * K) + 'px';
   if (!bend) ins2.hidden = true;
   const sel = $('insetsel');
@@ -418,9 +425,11 @@ function sizeInset() {
   ins.title = !bend ? 'the blade section at 2/3 R, seen from the tip: velocities and forces'
             : insetMode === 'tower' ? 'the tower: bending moment and buckling utilization along its height'
             : insetMode === 'campbell' ? 'the Campbell diagram: natural frequencies against rotor speed, the rotor orders and their crossings'
+            : ipcv ? 'blade 1 through one turn: inflow angle, blade angle, angle of attack and root moment against azimuth'
             : 'blade 1: spar-cap stress of the downwind face and shear force along the span';
   ins2.title = insetMode === 'tower' ? 'the tower and the rotor-nacelle assembly from the side, deflection exaggerated'
              : insetMode === 'campbell' ? 'each natural frequency at the current rotor speed and its distance to the nearest rotor order'
+             : ipcv ? 'the rotor seen from upwind, colored by the chosen quantity; the arrow points to the 1P load center'
              : 'blade 1 pointing down, seen from the side: loads, bent shape, clearance';
 }
 document.querySelectorAll('#insetsel button').forEach((bt) => {
@@ -429,7 +438,7 @@ document.querySelectorAll('#insetsel button').forEach((bt) => {
 function drawInset() {
   // the views on offer: aerodynamics (with the section), bending (step 05), tower (step 06)
   const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower),
-                 campbell: !!(setup && setup.campbell) };
+                 campbell: !!(setup && setup.campbell), ipc: !!(setup && setup.ipc) };
   const sel = $('insetsel'), offer = Object.values(have).filter(Boolean).length >= 2;
   sel.hidden = !offer || !last;
   const mode = have[insetMode] ? insetMode : 'aero';
@@ -439,12 +448,13 @@ function drawInset() {
     bt.style.fontSize = 'inherit';
   });
   const two = (mode === 'bend' && last && last.state.bend) ? 'bend' : (mode === 'tower' && last && last.state.tower) ? 'tower'
-            : (mode === 'campbell' && last) ? 'campbell' : '';
+            : (mode === 'campbell' && last) ? 'campbell' : (mode === 'ipc' && last && last.state.ipc) ? 'ipc' : '';
   if (two) {
     if ($('inset').dataset.bend !== two) { $('inset').dataset.bend = two; sizeInset(); }
-    return two === 'bend' ? drawBend() : two === 'tower' ? drawTower() : drawCampbell();
+    return two === 'bend' ? drawBend() : two === 'tower' ? drawTower() : two === 'ipc' ? drawIPC() : drawCampbell();
   }
   if ($('inset').dataset.bend) { delete $('inset').dataset.bend; sizeInset(); }
+  $('ipcq').hidden = $('ipcrad').hidden = true;
   $('inset2').hidden = true;
   const sec = setup && setup.section, cv = $('inset');
   if (!sec || !last) { cv.hidden = true; return; }
@@ -454,15 +464,18 @@ function drawInset() {
   const g = cv.getContext('2d');
   g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
   const v = last.state.values, beta = last.state.pitch_deg[0];
-  const a = v.a || 0, ap = v.a_t || 0, U = v.U || 0, Om = (v.rpm || 0) * Math.PI / 30, r = sec.r_m;
-  const ua = U * (1 - a), ut = Om * r * (1 + ap), sw = v.swirl_sec || 0;
+  // step 09b: blade 1 in its OWN wind (shear, yaw crossflow, gusts): U_sec, V_t (ipc.py); before: the rotor's
+  const own = !!last.state.sec_blade1;
+  const a = v.a || 0, ap = v.a_t || 0, Om = (v.rpm || 0) * Math.PI / 30, r = sec.r_m;
+  const U = own ? (v.U_sec || 0) : (v.U || 0), Vt = own ? (v.Vt_sec || 0) : Om * r;
+  const ua = U * (1 - a), ut = Vt * (1 + ap), sw = v.swirl_sec || 0;
   const kv = 0.34 * W / sec.V_ref_m_s, kf = 0.60 * W / sec.F_ref_kN_m;   // px per m/s, px per kN/m (Fn' at the design point: 60 % of the width)
   // Section frame: dx along the blade's motion, dy downwind.  On screen the wind blows LEFT TO
   // RIGHT and the blade moves UP: screen = (ox + dy, oy - dx).
   const ox = 0.36 * W, oy = 0.46 * H;                                     // quarter chord
   const M = (dx, dy) => [ox + dy, oy - dx];
   g.fillStyle = '#34495e'; g.font = font(11 * K); g.textAlign = 'left';
-  g.fillText('section at 2/3 R, from the tip', 6 * K, 15 * K);
+  g.fillText(own ? 'blade 1 at 2/3 R, its own wind' : 'section at 2/3 R, from the tip', 6 * K, 15 * K);
   g.font = font(10 * K); g.fillStyle = '#6b7782';
   g.fillText('r = ' + r.toFixed(1) + ' m   wind \u2192   blade \u2191', 6 * K, 29 * K);
   g.fillText('values: ' + (sec.source || 'momentum, from C_T'), 6 * K, 43 * K);
@@ -487,17 +500,17 @@ function drawInset() {
   g.closePath(); g.fillStyle = '#d5dde5'; g.fill(); g.strokeStyle = '#5d6d7e'; g.lineWidth = 1.2; g.stroke();
   // velocity triangle upstream (head to tail): rotation -Omega r (1 + a'), then the wind U (1 - a): U_rel
   const S0 = M(ut * kv, -ua * kv), S1 = M(0, -ua * kv), O = M(0, 0);
-  arrow(g, ...S0, ...S1, '#27ae60', 2, '\u03a9r(1+a\u2032)', 1);    // label left, outside the triangle
-  arrow(g, ...S1, ...O, '#2471a3', 2, 'U(1\u2212a)', -1);          // label below
+  arrow(g, ...S0, ...S1, '#27ae60', 2, own ? 'V\u209c(1+a\u2032)' : '\u03a9r(1+a\u2032)', 1);    // label left, outside the triangle
+  arrow(g, ...S1, ...O, '#2471a3', 2, own ? 'U\u2099(1\u2212a)' : 'U(1\u2212a)', -1);          // label below
   arrow(g, ...S0, ...O, '#c0392b', 2.4, 'U\u1d63\u2091\u2097', -1);   // U_rel, label right
   // the flow BEHIND the blade, in the blade's frame: the same axial U (1 - a), the azimuthal part
   // grown by the wake swirl 2 a' Omega r (the reaction to the torque): Omega r (1 + 2a').  (At the
   // blade BEM uses the mean, Omega r (1 + a'); upstream it is Omega r.)  Drawn from the quarter
   // chord, downstream, to the same scale as U_rel ahead of it.
-  const utb = Om * r * (1 + 2 * ap), B1 = M(-utb * kv, ua * kv);
+  const utb = Vt * (1 + 2 * ap), B1 = M(-utb * kv, ua * kv);
   arrow(g, ...O, ...B1, '#8e44ad', 2, '', 1);
   g.fillStyle = '#8e44ad'; g.font = font(9 * K); g.textAlign = 'left';
-  g.fillText('behind: +2a\u2032\u03a9r = ' + fmt(sw) + ' m/s', Math.min(B1[0] + 6 * K, W - 150 * K), B1[1] - 2 * K);
+  g.fillText('behind: +2a\u2032' + (own ? 'V\u209c' : '\u03a9r') + ' = ' + fmt(sw) + ' m/s', Math.min(B1[0] + 6 * K, W - 150 * K), B1[1] - 2 * K);
   // loads per unit span: Fn' along the wind, Ft' along the motion
   arrow(g, ...O, ...M(0, (v.Fn_sec || 0) * kf), '#e67e22', 4, '', 1);
   arrow(g, ...O, ...M((v.Ft_sec || 0) * kf, 0), '#a04000', 4, '', 1);
@@ -739,6 +752,182 @@ function drawTower() {
 const CAMPBELL_STYLE = {
   tower: ['#2c3e50', []], tower2: ['#2c3e50', [5, 3]], flap: ['#2471a3', []], flap2: ['#2471a3', [5, 3]], edge: ['#27ae60', []],
 };
+// ---------------------------------------------------------------------------
+// The IPC inset (step 09b; ipc.py's state.ipc, every controller interval).  LEFT: the rotor seen
+// from upwind (psi = 0 up, the blades turning clockwise), each blade painting its sector with the
+// chosen quantity as it passes -- local wind U_n, angle of attack alpha, load Fn' (each as its
+// departure from the mean around its ring: the 1P pattern, not the radial growth) or the pitch
+// offset -- and an arrow from the hub to the 1P load center psi_c = atan2(M_yaw, M_tilt) (your
+// coleman), its length |(M_tilt, M_yaw)|.  RIGHT: blade 1 through one turn at the slider's radius:
+// inflow angle phi, blade angle theta + beta and alpha = phi - (theta + beta) against blade 1's
+// azimuth, and the root moment M_1 below (from zero); the present turn bold, two before it faded.
+// The page keeps the history itself (restarted when the simulation's time goes back).
+// ---------------------------------------------------------------------------
+const IPC_NA = 72;                                       // azimuth bins of the rotor map (5 deg each)
+const IPC_Q = {                                          // the map's quantities: label, departure?, range
+  Un: { label: 'local wind U\u2099: departure from its ring mean', unit: '%', rel: true, span: 40 },
+  alpha: { label: 'angle of attack \u03b1: departure from its ring mean', unit: '\u00b0', rel: false, span: 4 },
+  Fn: { label: 'load Fn\u2032: departure from its ring mean', unit: '%', rel: true, span: 60 },
+  db: { label: 'pitch offset \u0394\u03b2 (your ipc_step)', unit: '\u00b0', rel: null, span: 4 },
+};
+let ipcQ = localStorage.getItem('windviz.ipcq') || 'Fn';
+let ipcR = +(localStorage.getItem('windviz.ipcr') || 0.67);
+const ipcH = { t: -1, u: null, samples: [], maps: null, prev: [null, null, null] };
+document.querySelectorAll('#ipcq button').forEach((bt) => {
+  bt.onclick = () => { ipcQ = bt.dataset.q; localStorage.setItem('windviz.ipcq', ipcQ); };
+});
+$('ipcr').value = ipcR; $('ipcrv').textContent = ipcR.toFixed(2);
+$('ipcr').oninput = () => { ipcR = +$('ipcr').value; $('ipcrv').textContent = ipcR.toFixed(2); localStorage.setItem('windviz.ipcr', ipcR); };
+function ipcReset(ns) {
+  ipcH.u = null; ipcH.samples = []; ipcH.prev = [null, null, null];
+  ipcH.maps = {}; for (const q of Object.keys(IPC_Q)) ipcH.maps[q] = new Float32Array(IPC_NA * ns).fill(NaN);
+}
+function ipcTake(d, ns) {
+  // a new sample (once per controller interval): the history of blade 1 and the rotor map
+  if (!ipcH.maps || d.t < ipcH.t) ipcReset(ns);
+  if (d.t === ipcH.t) return;
+  ipcH.t = d.t;
+  ipcH.u = ipcH.u === null ? d.psi1 : ipcH.u + ((((d.psi1 - ipcH.u) % 360) + 540) % 360 - 180);   // unwrapped (deg)
+  ipcH.samples.push({ u: ipcH.u, psi: d.psi1, phi: d.phi, thb: d.thb, alpha: d.alpha[0], M: d.M[0] });
+  while (ipcH.samples.length && ipcH.samples[0].u < ipcH.u - 3 * 360) ipcH.samples.shift();
+  for (let k = 0; k < 3; k++) {                          // the page's blade k sits at psi_1 - 120 k deg
+    const psi = ((d.psi1 - 120 * k) % 360 + 360) % 360, p0 = ipcH.prev[k];
+    let from = psi, dpsi = 0;
+    if (p0 !== null) { dpsi = ((psi - p0) % 360 + 360) % 360; if (dpsi < 120) from = p0; else dpsi = 0; }
+    const n = Math.max(1, Math.ceil(dpsi / (360 / IPC_NA)));
+    for (let j = 0; j < n; j++) {                        // paint every bin swept since the last sample
+      const a = Math.floor((((from + dpsi * (j + 1) / n) % 360) / 360) * IPC_NA) % IPC_NA;
+      for (let s = 0; s < ns; s++) {
+        ipcH.maps.Un[a * ns + s] = d.Un[k][s]; ipcH.maps.alpha[a * ns + s] = d.alpha[k][s];
+        ipcH.maps.Fn[a * ns + s] = d.Fn[k][s]; ipcH.maps.db[a * ns + s] = d.db[k];
+      }
+    }
+    ipcH.prev[k] = psi;
+  }
+}
+function divColor(x) {                                   // x in [-1, 1]: blue - light gray - red
+  x = Math.max(-1, Math.min(1, x || 0));
+  const c0 = [240, 240, 240], c1 = x < 0 ? [33, 102, 172] : [178, 24, 43], f = Math.abs(x);
+  return 'rgb(' + c0.map((c, i) => Math.round(c + (c1[i] - c) * f)).join(',') + ')';
+}
+function drawIPC() {
+  const d = last.state.ipc, S = setup.ipc, rR = S.rR, ns = rR.length;
+  ipcTake(d, ns);
+  const prep = (cv) => {
+    cv.hidden = false;
+    const s = devicePixelRatio, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * s) || cv.height !== Math.round(H * s)) { cv.width = Math.round(W * s); cv.height = Math.round(H * s); }
+    const g = cv.getContext('2d');
+    g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
+    return [g, W, H];
+  };
+  $('ipcq').querySelectorAll('button').forEach((bt) => bt.classList.toggle('on', bt.dataset.q === ipcQ));
+  // ---- LEFT: the rotor from upwind
+  const [g2, W2, H2] = prep($('inset2'));
+  const Q = IPC_Q[ipcQ], map = ipcH.maps[ipcQ];
+  g2.fillStyle = '#34495e'; g2.font = font(11 * K); g2.textAlign = 'left';
+  g2.fillText('rotor from upwind, IPC ' + (d.on ? 'on' : 'off'), 6 * K, 15 * K);
+  const Rd = Math.min(W2 / 2 - 12 * K, (H2 - 112 * K) / 2), cx = W2 / 2, cy = 26 * K + Rd;
+  const edge = rR.map((x, s) => s === 0 ? x - (rR[1] - x) / 2 : (rR[s - 1] + x) / 2).concat([rR[ns - 1] + (rR[ns - 1] - rR[ns - 2]) / 2]);
+  // each ring's mean (for the departures), over the bins painted so far
+  const mean = new Array(ns).fill(0);
+  for (let s = 0; s < ns; s++) {
+    let sum = 0, n = 0;
+    for (let a = 0; a < IPC_NA; a++) { const x = map[a * ns + s]; if (!isNaN(x)) { sum += x; n++; } }
+    mean[s] = n ? sum / n : NaN;
+  }
+  const da = 2 * Math.PI / IPC_NA;
+  for (let a = 0; a < IPC_NA; a++) {
+    const t0 = a * da - Math.PI / 2, t1 = t0 + da * 1.04;          // canvas angle of psi: psi - 90 deg
+    for (let s = 0; s < ns; s++) {
+      const x = map[a * ns + s];
+      if (isNaN(x)) continue;
+      const dep = Q.rel === true ? 100 * (x / mean[s] - 1) : Q.rel === false ? x - mean[s] : x;
+      const span = ipcQ === 'db' ? S.dbmax_deg : Q.span;
+      g2.fillStyle = divColor(dep / span);
+      g2.beginPath(); g2.arc(cx, cy, edge[s + 1] * Rd, t0, t1); g2.arc(cx, cy, edge[s] * Rd, t1, t0, true); g2.closePath(); g2.fill();
+    }
+  }
+  g2.strokeStyle = '#b8c2cc'; g2.lineWidth = 1;
+  g2.beginPath(); g2.arc(cx, cy, edge[ns] * Rd, 0, 2 * Math.PI); g2.stroke();
+  // the blades (blade 1 thicker, labeled) and the 1P load center
+  for (let k = 0; k < 3; k++) {
+    const p = (d.psi1 - 120 * k) * DEG;
+    g2.strokeStyle = '#2c3e50'; g2.lineWidth = (k === 0 ? 3 : 1.5) * K;
+    g2.beginPath(); g2.moveTo(cx + edge[0] * Rd * Math.sin(p), cy - edge[0] * Rd * Math.cos(p));
+    g2.lineTo(cx + Rd * Math.sin(p), cy - Rd * Math.cos(p)); g2.stroke();
+    if (k === 0) { g2.fillStyle = '#2c3e50'; g2.font = font(10 * K); g2.textAlign = 'center';
+                   g2.fillText('1', cx + (Rd + 8 * K) * Math.sin(p), cy - (Rd + 8 * K) * Math.cos(p) + 4 * K); }
+  }
+  const mag = Math.hypot(d.tilt, d.yaw), pc = Math.atan2(d.yaw, d.tilt), Lc = Math.min(1, mag / (0.4 * S.M0_MNm)) * Rd;
+  arrow(g2, cx, cy, cx + Lc * Math.sin(pc), cy - Lc * Math.cos(pc), '#000', 3, '', 1);
+  g2.fillStyle = '#2c3e50'; g2.beginPath(); g2.arc(cx, cy, 3 * K, 0, 2 * Math.PI); g2.fill();
+  // the color bar and the readouts
+  const by = cy + Rd + 14 * K, bx0 = 22 * K, bx1 = W2 - 22 * K;
+  for (let i = 0; i < 60; i++) { g2.fillStyle = divColor(-1 + 2 * (i + 0.5) / 60); g2.fillRect(bx0 + (bx1 - bx0) * i / 60, by, (bx1 - bx0) / 60 + 1, 8 * K); }
+  const span = ipcQ === 'db' ? S.dbmax_deg : Q.span;
+  g2.fillStyle = '#34495e'; g2.font = font(9 * K); g2.textAlign = 'center';
+  [-1, 0, 1].forEach((f) => g2.fillText((f > 0 ? '+' : f < 0 ? '\u2212' : '') + Math.round(Math.abs(f * span)) + Q.unit, bx0 + (bx1 - bx0) * (f + 1) / 2, by + 20 * K));
+  g2.textAlign = 'left'; g2.font = font(9 * K);
+  g2.fillText(Q.label, 6 * K, by + 34 * K);
+  g2.fillText('arrow: 1P load center (coleman)', 6 * K, by + 48 * K);
+  g2.fillText('|(M_tilt, M_yaw)| = ' + fmt(mag) + ' MN\u00b7m', 6 * K, by + 61 * K);
+  // ---- RIGHT: blade 1 through one turn at the slider's radius
+  const [g, W, H] = prep($('inset'));
+  const si = Math.max(0, Math.min(ns - 1.001, (ipcR - rR[0]) / (rR[ns - 1] - rR[0]) * (ns - 1)));
+  const i0 = Math.floor(si), fr = si - i0, at = (arr) => arr[i0] + fr * (arr[i0 + 1] - arr[i0]);
+  const sm = ipcH.samples.map((x) => ({ u: x.u, psi: x.psi, phi: at(x.phi), thb: at(x.thb), al: at(x.alpha), M: x.M }));
+  g.fillStyle = '#34495e'; g.font = font(11 * K); g.textAlign = 'left';
+  g.fillText('blade 1', 6 * K, 15 * K);                // the r/R slider shares this line
+  const L = 40 * K, Rr = W - 14 * K, ya0 = 46 * K, ya1 = 0.56 * H, ym0 = 0.66 * H, ym1 = H - 30 * K;
+  const X = (p) => L + (Rr - L) * p / 360;
+  let lo = Infinity, hi = -Infinity, mh = 0;
+  sm.forEach((x) => { lo = Math.min(lo, x.phi, x.thb, x.al); hi = Math.max(hi, x.phi, x.thb, x.al); mh = Math.max(mh, x.M); });
+  if (!isFinite(lo)) { lo = 0; hi = 10; }
+  lo = 2 * Math.floor((lo - 1) / 2); hi = 2 * Math.ceil((hi + 1) / 2);
+  if (hi - lo < 8) { const c = (hi + lo) / 2; lo = c - 4; hi = c + 4; }
+  const mStep = niceStep(Math.max(mh, 1e-3) * 1.15 / 3), mTop = mStep * Math.ceil(Math.max(mh, 1e-3) * 1.15 / mStep);
+  const YA = (y) => ya1 - (ya1 - ya0) * (y - lo) / (hi - lo), YM = (y) => ym1 - (ym1 - ym0) * y / mTop;
+  // axes and ticks
+  g.strokeStyle = '#d0d7de'; g.lineWidth = 1; g.font = font(9 * K); g.fillStyle = '#4a5560';
+  [0, 90, 180, 270, 360].forEach((p) => { g.beginPath(); g.moveTo(X(p), ya0); g.lineTo(X(p), ym1); g.stroke(); });
+  g.textAlign = 'center';
+  [[0, '0 up'], [90, '90'], [180, '180 down'], [270, '270'], [360, '360']].forEach(([p, s]) => g.fillText(s, X(p), ym1 + 12 * K));
+  g.fillText('azimuth of blade 1 \u03c8 [deg]', (L + Rr) / 2, ym1 + 25 * K);
+  g.textAlign = 'right';
+  const aStep = niceStep((hi - lo) / 3);
+  for (let y = Math.ceil(lo / aStep) * aStep; y <= hi + 1e-9; y += aStep) { g.fillText(fmtTick(y), L - 3 * K, YA(y) + 3 * K); g.beginPath(); g.moveTo(L, YA(y)); g.lineTo(Rr, YA(y)); g.stroke(); }
+  for (let y = 0; y <= mTop + 1e-9; y += mStep) { g.fillText(fmtTick(y), L - 3 * K, YM(y) + 3 * K); g.beginPath(); g.moveTo(L, YM(y)); g.lineTo(Rr, YM(y)); g.stroke(); }
+  g.save(); g.translate(10 * K, (ya0 + ya1) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText('angle [deg]', 0, 0); g.restore();
+  g.save(); g.translate(10 * K, (ym0 + ym1) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.fillText('M\u2081 [MN\u00b7m]', 0, 0); g.restore();
+  // the curves: this turn bold, the two before it faded; a break where the azimuth wraps
+  const cur = sm.length ? Math.floor(sm[sm.length - 1].u / 360) : 0;
+  const curves = [['phi', '#2471a3', YA], ['thb', '#34495e', YA], ['al', '#c0392b', YA], ['M', '#e67e22', YM]];
+  for (const [key, col, Y] of curves) {
+    for (let back = 2; back >= 0; back--) {
+      g.strokeStyle = col; g.globalAlpha = back === 0 ? 1 : back === 1 ? 0.4 : 0.18; g.lineWidth = (back === 0 ? 2 : 1.5) * K;
+      g.beginPath(); let pen = false, pp = null;
+      for (const x of sm) {
+        if (Math.floor(x.u / 360) !== cur - back) { pen = false; continue; }
+        if (pp !== null && x.psi < pp) pen = false;
+        pen ? g.lineTo(X(x.psi), Y(x[key])) : g.moveTo(X(x.psi), Y(x[key]));
+        pen = true; pp = x.psi;
+      }
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    if (sm.length) { const x = sm[sm.length - 1]; g.fillStyle = col; g.beginPath(); g.arc(X(x.psi), Y(x[key]), 3.5 * K, 0, 2 * Math.PI); g.fill(); }
+  }
+  // the legend: colored swatches, text in the text color
+  g.font = font(9 * K); g.textAlign = 'left';
+  [['#2471a3', 'inflow \u03c6'], ['#34495e', 'blade \u03b8+\u03b2'], ['#c0392b', '\u03b1 = \u03c6\u2212(\u03b8+\u03b2)']].forEach(([c, s], i) => {
+    const x0 = 6 * K + i * (W - 6 * K) / 3;
+    g.strokeStyle = c; g.lineWidth = 2 * K; g.beginPath(); g.moveTo(x0, 33 * K); g.lineTo(x0 + 10 * K, 33 * K); g.stroke();
+    g.fillStyle = '#34495e'; g.fillText(s, x0 + 12 * K, 36 * K);
+  });
+  g.fillText('root moment M\u2081', L + 4 * K, ym0 - 4 * K);
+}
+
 function drawCampbell() {
   const c = setup.campbell, v = last.state.values, n = Math.max(0, v.rpm || 0);
   const prep = (cv) => {
@@ -904,7 +1093,10 @@ function animate() {
     updatePowerFlow(running ? wallDt : 0, st.values.power_MW);
     updateBend(st);
     T.yaw.rotation.z = heading(yawNow);
-    st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -p * DEG; });
+    // each blade at its own pitch (step 09b); faster than real time the drawn azimuth is not the
+    // simulated one, so the offsets would land on the wrong blades: draw the collective pitch then
+    const pMean = st.pitch_deg.reduce((s, p) => s + p, 0) / st.pitch_deg.length;
+    st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -(last.speed <= 1 ? p : pMean) * DEG; });
     const v = st.values;
     $('overlay').textContent = S.title + '\n' +
       'rotor speed ' + fmt(v.rpm ?? 0) + ' rpm   pitch ' + fmt(st.pitch_deg[0]) + ' deg' +

@@ -1091,6 +1091,9 @@ class BladeLoads:
         # your BEM's loads of every section, as (lambda, beta) tables
         self.grid = (np.asarray(bem["lambda"], float), np.asarray(bem["pitch_deg"], float))
         self.fn_all = np.asarray(bem["fn_all"], float)                 # (n_lambda, n_pitch, n_sections)
+        # the other tables of every section, when the BEM run kept them (step 09b's IPC inset)
+        self.tab_all = {q: np.asarray(bem[q + "_all"], float) for q in ("ft", "a", "ap", "phi", "alpha")
+                        if q + "_all" in bem}
         self.r_all, self.r_hub = list(map(float, bem["r_all_m"])), float(bem["r_hub_m"])
         # for the profiles: mass per length, laminate density, cone and tilt
         self.m = np.asarray(struct["m_kg_m"], float)                   # kg/m at the stations

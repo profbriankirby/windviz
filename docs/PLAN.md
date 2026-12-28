@@ -143,7 +143,7 @@ Open questions for the user (answered 2026-12-25: no screenshots; windviz_buildu
      not graded answers, or show the page with the unlocked layers only (no data) instead?
    - windviz_buildup after the move: keep it frozen locally (recommended), or delete it?
 
-## Steps 09 and 09b: yaw control and individual pitch control (plan, 2026-12-25; 09 built 2026-12-25)
+## Steps 09 and 09b: yaw control and individual pitch control (plan, 2026-12-25; 09 and 09b built 2026-12-25)
 
 Before step 09 the wind always blows straight into the rotor (the compass's wind arrow follows the
 nacelle), uniform over the rotor, and the three blades share one collective pitch.
@@ -185,19 +185,87 @@ Step 09 -- yaw control (family U; capability `yaw`; module windviz.live.yaw, cla
 - Opening scene: the wind where your schedule reaches rated speed (region 2, where yaw error
   costs most), the industrial controller, a 20 deg wind shift at 30 s, viewed at 20 x.  BUILT 2026-12-25 (steps/09_yaw_control.py).
 
-Step 09b -- individual pitch control (family S; capability `ipc`; planned)
-- Wind over the rotor: vertical shear (power law, slider for the exponent, default 0.2), the yaw
-  misalignment of step 09, and the turbulence's slow vertical and horizontal gradients (family S's
-  plant), so each blade sees its own wind as it turns.
-- Each blade's root flap moment from YOUR flap_sensitivity (dM/dU, dM/dbeta per blade, family S's
-  linearized plant); YOUR coleman gives the tilt and yaw moments; YOUR ipc_step (with ipc_gains,
-  inverse_coleman inside) returns the three pitch offsets added to your collective demand; the
-  blades are drawn with their own pitch.
-- Signals: the three root moments (one chart), tilt and yaw moments, the three pitches with the
-  collective, your 1P amplitude and DEL (load_1p) with and without IPC; an IPC on/off switch.
-- Opening scene: strong shear (exponent 0.3) and a 10 deg yaw error, IPC off then on, at 1 x.
-- Before building: check that family S's plant is material students are given (as family H's
-  plant in windviz.course), else write the plant here from its published equations.
+Step 09b -- individual pitch control (family S; capability `ipc`; module windviz.live.ipc, class
+IndividualPitch; BUILT 2026-12-25, steps/09b_individual_pitch.py)
+- Checked first: family S's plant is student material (its problem text states it: each blade's
+  aerodynamic flap moment in a sheared turbulent wind plus (dM/dbeta) dbeta_i, no structure), so
+  windviz builds the same plant from the student's own functions; the moment history itself is not
+  copied (it came from turbine_dynamics).
+- Base: steps 04-06 (BASE_STEP = 6) and step 09's yaw when family U passes; needs the step-05 blade
+  loads (YOUR BEM table, family T, and flap_moment, family J).
+- Wind at section r of the blade at azimuth psi (z = r cos psi up, y = -r sin psi across):
+    U_n = U_eff (1 + z/z_hub)^alpha / k_alpha + g_v z/R + g_h y/R
+          alpha the shear slider (power law), k_alpha its disk mean (keeps the rotor average);
+          g_v, g_h the turbulence's gradients at the tip: family H's hub-point turbulence record read
+          one and two thirds of the record later, scaled to s sigma_1 c_g, c_g = sqrt((1 - rho(2R))/2),
+          rho from the IEC Kaimal spectrum and exponential coherence (an estimate: coherence used as
+          correlation; 0.61 on the 5-MW, 0.66 on the 15-MW at 14 m/s)
+    V_t = Omega r - U sin(e) cos psi   (yaw error e: advancing and retreating blade; skewed wake left out)
+  Section load Fn' = fn(lambda_local, beta + dbeta_k) U_n^2 from YOUR BEM table, lambda_local =
+  V_t R / (r U_n) (each section in equilibrium with its own wind, quasi-steady); root moment from
+  YOUR flap_moment, each blade (with the pitch offsets when IPC is on).
+- Azimuth: blade 1 at psi_1 = 90 deg - the page's azimuth (psi = 0 up, increasing as the rotor turns,
+  clockwise from upwind); the page's blades 0, 1, 2 are at psi_1 - 2 pi k/3, so your blades
+  i = 0, 1, 2 (at psi_1 + 2 pi i/3) are the page's 0, 2, 1 (tested).
+- YOUR coleman (tilt, yaw), flap_sensitivity (dFn/dbeta from the table, central difference) and
+  ipc_gains every 5 s at the operating point, ipc_step every 0.1 s; the offsets are added to the
+  collective pitch and each blade is drawn at its own pitch at 1 x (faster, the drawn azimuth is not
+  the simulated one, so the page draws the collective pitch).  YOUR load_1p every 5 s on the last
+  120 s of blade 1, fitted against the 'azimuth time' psi_1/Omega (the speed
+  wanders in turbulence; a fixed-Omega fit smeared the phase: 3.6 instead of about 9 MN m), DEL with
+  S's count (5 cycles per second of history), one sample per controller interval (the given
+  rainflow misses turning points on held values).
+- Signals: the three root moments; tilt and yaw moments; the three offsets; blade 1's 1P amplitude
+  and DEL; K_i.  Sliders: shear exponent, IPC on/off.  (User, 2026-12-26: the 'without IPC in the
+  same wind' comparison curves were dropped as confusing beside the IPC switch; compare by switching
+  IPC off and on.  The script's check makes two runs in the same wind, IPC off then on: 15-MW,
+  opening conditions, 180 s: 1P 15.9 -> 0.26 MN m, DEL 29.4 -> 17.7 MN m, -40 %.)
+- Check against family S (14 m/s, shear 0.2, no yaw error, 240 s, the solution package through U):
+    dM/dbeta  15-MW -381 MN m/rad (S -380.6); 5-MW -54 (S -66.5: a different BEM section set)
+    mean tilt 15-MW 8.9 MN m (S 8.66); 5-MW 1.56 (S 1.42)
+    1P amp    15-MW 9.09 -> 0.29 MN m (S 8.73 -> 0.24); 5-MW 1.52 -> 0.05 (S 1.45 -> 0.04)
+    DEL       15-MW 25.7 -> 22.1 MN m, -14 % (S -28 %, full turbine -23 %); 5-MW 5.43 -> 4.26, -21 %
+              (S -28 %): the turbulence gradients here are an estimate (Kaimal shape at all
+              frequencies), so less of the load lies in what IPC can follow (0.2 x 1P bandwidth).
+- Opening scene: 14 m/s, shear 0.3, the nacelle 10 deg off the wind (manual yaw), IPC on at 60 s,
+  real time.  Check printed at start-up (15-MW, 180 s): 1P 11.9 -> 0.5 MN m, DEL -51 %, tilt
+  14.8 -> -0.4 MN m, offsets reach the 4 deg limit.
+- Simplifications (on the page): the offsets do not change the rotor's torque and thrust; the
+  moments are quasi-static (no blade dynamics in this layer); no tower shadow or skewed wake.
+
+Step 09b's IPC inset and the blade-1 aerodynamic inset (user, 2026-12-26; built 2026-12-26).
+Goal: the student sees WHY IPC works -- around the turn the inflow angle phi swings (shear, yaw
+error, gusts), IPC turns the blade with it, so the angle of attack alpha = phi - (theta + beta)
+(theta the twist) and with it the lift and the root moment stop swinging.
+- Data (ipc.IndividualPitch, every controller interval, 0.1 s): from the same calculation as the
+  moments, each blade's local wind U_n, inflow angle phi, angle of attack alpha, Fn' and blade angle
+  theta + beta + dbeta_k along the span, resampled to 16 radial stations (r/R 0.20-0.98), plus
+  blade 1's azimuth (family S's convention) and the three moments, sent as state["ipc"]; static
+  data (stations, R, offset limit, moment scale) as setup["ipc"].  phi and alpha come from YOUR
+  BEM's table (family T bem_sections) at each section's own lambda and pitch: section_tables now
+  keeps a, a', phi, alpha and Ft' of every section beside Fn' (the same 180 runs, kept instead of
+  dropped); the twist is theta = phi - alpha - beta from that table.
+- Aerodynamic inset fixed: with the IPC layer present it shows BLADE 1 at 2/3 R in its OWN wind
+  (shear, the yaw error's crossflow, the gradients) at its own pitch: U_n(1 - a), V_t(1 + a'),
+  U_rel, phi, alpha, Fn', Ft' all from the same table, so the velocity triangle breathes once per
+  turn and, with IPC on, alpha holds still while phi and beta move.  Without IPC (steps 02-09) it is
+  unchanged (rotor-averaged wind, collective pitch).
+- IPC inset (a fourth choice in the inset selector, offered when setup["ipc"] exists):
+  * LEFT, the rotor seen from upwind (blade 1 marked): a disk colored by a chosen quantity -- local
+    wind U_n, angle of attack alpha, load Fn' (each as its departure from the mean around that
+    ring: %, deg, %), or the pitch offset dbeta (deg) -- on a diverging blue-gray-red scale with a
+    labeled color bar; each blade paints its sector as it passes (the map refreshes every third of
+    a turn).  At the hub an arrow points to where the 1P load is centered, psi = atan2(M_yaw,
+    M_tilt) (YOUR coleman), its length |(M_tilt, M_yaw)|: long and pointing up in shear without
+    IPC, shrinking toward zero with IPC.  Four buttons choose the quantity.
+  * RIGHT, blade 1 through one turn at a radius set by a slider (r/R 0.2-0.98, default 0.67):
+    against blade 1's azimuth (0 = up, 90 = right seen from upwind) the inflow angle phi, the blade
+    angle theta + beta and their difference alpha on one angle axis; below it the root moment M_1
+    from zero.  The present turn bold, the two before it faded; a dot at blade 1's present azimuth.
+    IPC off: phi swings, theta + beta flat, alpha and M_1 swing.  IPC on: theta + beta follows phi;
+    alpha and M_1 flatten.  The history keeps all 16 stations, so the slider redraws at once.
+- Best at real time (about 80 samples per turn on the 15-MW); faster, the samples thin out but the
+  curves still form.  The page keeps its own history (restarted when the simulation is reset).
 
 ## Demonstration movies (windviz.demo) (plan, 2026-12-25; not built)
 

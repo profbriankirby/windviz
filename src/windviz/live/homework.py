@@ -313,8 +313,9 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
     U^2, so the inset rebuilds any operating point:
         a, a', phi, alpha, C_L, C_D:  bilinear in (lambda, beta)
         Fn'(U) = fn U^2,  Ft'(U) = ft U^2,   fn = Fn'(U_ref) / U_ref^2   (N/m per (m/s)^2)
-    Returns ({"r_m", "lambda", "pitch_deg", "a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "fn", "ft"},
-    None) or (None, why)."""
+    Returns ({"r_m", "lambda", "pitch_deg", "a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "fn", "ft",
+    and for every section "r_all_m", "r_hub_m", "fn_all", "ft_all", "a_all", "ap_all", "phi_all",
+    "alpha_all" of shape (lambda, pitch, section)}, None) or (None, why)."""
     from windviz import grading
     try:
         case = _case("T", "bem_sections", "rotor", turbine)
@@ -332,7 +333,8 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
         pitch = np.arange(-2.0, 31.01, 3.0) if pitch is None else np.asarray(pitch, float)
         keys = ("a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "Fn_N_m", "Ft_N_m")
         out = {q: np.zeros((lam.size, pitch.size)) for q in keys}
-        fn_all = np.zeros((lam.size, pitch.size, r.size))     # Fn' of every section (N/m)
+        # every section (steps 05 and 09b): the same runs, kept for each section instead of only the inset's
+        alls = {q: np.zeros((lam.size, pitch.size, r.size)) for q in ("Fn_N_m", "Ft_N_m", "a", "ap", "phi_deg", "alpha_deg")}
         base = grading.resolve_inputs(dict(case["inputs"]), mod)     # the rotor (with its polars) read once
         for i, L in enumerate(lam):
             for j, b in enumerate(pitch):
@@ -342,12 +344,16 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
                     return None, "your bem_sections failed at lambda %g, pitch %g deg: %s: %s" % (L, b, type(e).__name__, e)
                 for q in keys:
                     out[q][i, j] = float(res[q][k])
-                fn_all[i, j, :] = np.asarray(res["Fn_N_m"], float)
+                for q in alls:
+                    alls[q][i, j, :] = np.asarray(res[q], float)
         return {"r_m": float(r[k]), "lambda": lam, "pitch_deg": pitch, "a": out["a"], "ap": out["ap"],
                 "phi_deg": out["phi_deg"], "alpha_deg": out["alpha_deg"], "cl": out["cl"], "cd": out["cd"],
                 "fn": out["Fn_N_m"] / U_ref ** 2, "ft": out["Ft_N_m"] / U_ref ** 2,
                 # every section (step 05): r (m), r_hub (m), Fn'/U_ref^2 of shape (lambda, pitch, section)
-                "r_all_m": r.tolist(), "r_hub_m": float(bl.get("r_hub", r[0])), "fn_all": fn_all / U_ref ** 2}, None
+                "r_all_m": r.tolist(), "r_hub_m": float(bl.get("r_hub", r[0])), "fn_all": alls["Fn_N_m"] / U_ref ** 2,
+                # every section's Ft'/U_ref^2 (N/m per (m/s)^2), inductions and flow angles (deg), step 09b
+                "ft_all": alls["Ft_N_m"] / U_ref ** 2, "a_all": alls["a"], "ap_all": alls["ap"],
+                "phi_all": alls["phi_deg"], "alpha_all": alls["alpha_deg"]}, None
     except Exception as e:
         return None, "could not run your bem_sections (%s: %s)" % (type(e).__name__, e)
 
@@ -858,3 +864,74 @@ def yaw_data(pkg, turbine):
                 "pi_step": U.pi_step, "yaw_metrics": U.yaw_metrics}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your family-U functions failed (%s: %s)" % (type(e).__name__, e)
+
+
+# ---------------------------------------------------------------------------------------------
+# Build-up step 09b: individual pitch control (family S)
+# ---------------------------------------------------------------------------------------------
+def ipc_data(pkg, turbine):
+    """Step 09b: what individual pitch control needs, from YOUR family-S functions and S's public
+    visible cases of this turbine (no course solution: your functions do the control).
+
+      your functions  coleman (tilt and yaw moments of the three blades' flap moments),
+                      flap_sensitivity (dM/dbeta of one blade about its root), ipc_gains (the
+                      integral gain and low-pass corner from dM/dbeta and Omega), ipc_step (one
+                      controller sample: the three pitch offsets), load_1p (the 1P amplitude and
+                      DEL of a moment history); each checked once here on a small example
+      settings        from S's visible cases: bandwidth and low-pass fractions of 1P (ipc_gains
+                      case), offset limit, rate limit and azimuth offset (ipc_controller case),
+                      controller interval dt
+      DEL count       n_eq per second of history from S's visible load_1p case (600 cycles for 120 s),
+                      so the DEL readouts compare with family S's published values
+    Returns ({"coleman", "flap_sensitivity", "ipc_gains", "ipc_step", "load_1p", "bandwidth_fraction",
+    "lowpass_fraction", "dbeta_max_deg", "rate_max_deg_s", "psi_off_rad", "dt_s", "m_slope",
+    "n_eq_per_s"}, None)
+    or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "individual pitch control needs a published turbine"
+        S = _module(pkg, "S")
+        need = ("coleman", "flap_sensitivity", "ipc_gains", "ipc_step", "load_1p")
+        if S is None or any(not callable(getattr(S, f, None)) for f in need):
+            return None, "no %s (family S) in your windpower folder" % ", ".join(need)
+        from windviz import cases
+        got = None
+        for v in cases.families()["S"]["versions"]:
+            cs = cases.visible(v)
+            if any(c["function"] == "flap_sensitivity" and who in c.get("name", "") for c in cs):
+                got = cs
+        if got is None:
+            return None, "S's visible cases have no %s" % who
+        gains = next(c["inputs"] for c in got if c["function"] == "ipc_gains")
+        ctl = next(c["inputs"] for c in got if c["function"] == "ipc_controller")
+        l1p = next(c["inputs"] for c in got if c["function"] == "load_1p")
+        prm = dict(ctl["params"])
+        # small checks: a tilted load (more on the blade at the top) and one controller sample
+        psi = 0.3
+        flap = [[1.0e6 * (1.0 + 0.2 * math.cos(psi + 2.0 * math.pi * i / 3.0)) for i in range(3)]]
+        c = S.coleman(flap, [psi])
+        mt = float(np.ravel(c["M_tilt"])[0])
+        if not math.isfinite(mt):
+            return None, "your coleman returned %r" % c
+        g = S.ipc_gains(-1.0e8, 1.0, float(gains["bandwidth_fraction"]), float(gains["lowpass_fraction"]))
+        if not (math.isfinite(float(g["Ki_rad_per_Nms"])) and float(g["Ki_rad_per_Nms"]) > 0.0):
+            return None, "your ipc_gains returned Ki = %r for a negative dM/dbeta (expected a positive gain)" % g
+        out, st = S.ipc_step(None, flap[0], psi, float(ctl["dt_s"]), dict(prm, Ki_rad_per_Nms=float(g["Ki_rad_per_Nms"]),
+                                                                           omega_lp_rad_s=float(g["omega_lp_rad_s"])))
+        if len(out["dbeta_deg"]) != 3 or not all(math.isfinite(float(x)) for x in out["dbeta_deg"]):
+            return None, "your ipc_step returned %r" % out
+        t = np.arange(200) * 0.1
+        r1 = S.load_1p(t.tolist(), (1.0e6 + 1.0e5 * np.cos(t)).tolist(), 1.0, float(l1p["m_slope"]), 20.0)
+        if not math.isfinite(float(r1["amp_1P_Nm"])):
+            return None, "your load_1p returned %r" % r1
+        return {"coleman": S.coleman, "flap_sensitivity": S.flap_sensitivity, "ipc_gains": S.ipc_gains,
+                "ipc_step": S.ipc_step, "load_1p": S.load_1p,
+                "bandwidth_fraction": float(gains["bandwidth_fraction"]),
+                "lowpass_fraction": float(gains["lowpass_fraction"]),
+                "dbeta_max_deg": float(prm["dbeta_max_deg"]), "rate_max_deg_s": float(prm["rate_max_deg_s"]),
+                "psi_off_rad": float(prm["psi_off_rad"]), "dt_s": float(ctl["dt_s"]),
+                "m_slope": float(l1p["m_slope"]),
+                "n_eq_per_s": float(l1p["n_eq"]) / (float(l1p["t_s"][-1]) - float(l1p["t_s"][0]) + float(ctl["dt_s"]))}, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your family-S functions failed (%s: %s)" % (type(e).__name__, e)

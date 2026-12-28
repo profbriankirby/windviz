@@ -1030,3 +1030,226 @@ def test_yaw_falls_back_without_family_u(tmp_path):
     src, _, notes, _ = live.make_source(d, sc, caps, str(pkg), U=8.0, step=9)
     assert live.layer(src, yaw.YawControl) is None and isinstance(src, sources.SupervisedTurbine)
     assert any("no yaw control" in n for n in notes)
+
+
+# ---------------------------------------------------------------------------
+# 13. Step 09b: individual pitch control (decision 9u) with TOY family-S functions (not the course's)
+# ---------------------------------------------------------------------------
+TOY_S = '''
+import math
+CALLS = []
+def coleman(flap_Nm, psi1_rad):
+    CALLS.append([list(f) for f in flap_Nm])
+    out = {"M_0": [], "M_tilt": [], "M_yaw": []}
+    for f, p in zip(flap_Nm, psi1_rad):
+        ps = [p + 2 * math.pi * i / 3 for i in range(3)]
+        out["M_0"].append(sum(f) / 3)
+        out["M_tilt"].append(2 / 3 * sum(m * math.cos(q) for m, q in zip(f, ps)))
+        out["M_yaw"].append(2 / 3 * sum(m * math.sin(q) for m, q in zip(f, ps)))
+    return out
+def flap_sensitivity(r_m, dr_m, dFn_dbeta_N_m_rad, r_hub_m):
+    return {"dM_dbeta_Nm_rad": sum(f * (r - r_hub_m) * d for f, r, d in zip(dFn_dbeta_N_m_rad, r_m, dr_m))}
+def ipc_gains(dM_dbeta_Nm_rad, Omega_rad_s, bandwidth_fraction, lowpass_fraction):
+    return {"Ki_rad_per_Nms": bandwidth_fraction * Omega_rad_s / -dM_dbeta_Nm_rad,
+            "omega_ipc_rad_s": bandwidth_fraction * Omega_rad_s, "omega_lp_rad_s": lowpass_fraction * Omega_rad_s}
+def ipc_step(state, flap_Nm, psi1_rad, dt_s, params):
+    # toy: integrate the UNFILTERED tilt and yaw moments, no limits
+    st = state or {"bt": 0.0, "by": 0.0}
+    c = coleman([flap_Nm], [psi1_rad])
+    bt = st["bt"] + dt_s * params["Ki_rad_per_Nms"] * c["M_tilt"][0]
+    by = st["by"] + dt_s * params["Ki_rad_per_Nms"] * c["M_yaw"][0]
+    ps = [psi1_rad + 2 * math.pi * i / 3 for i in range(3)]
+    db = [math.degrees(bt * math.cos(q) + by * math.sin(q)) for q in ps]
+    return {"dbeta_deg": db, "M_tilt_f_Nm": c["M_tilt"][0], "M_yaw_f_Nm": c["M_yaw"][0]}, {"bt": bt, "by": by}
+def load_1p(t_s, M_Nm, Omega_rad_s, m_slope, n_eq):
+    n = len(t_s)
+    c = sum(m * math.cos(Omega_rad_s * t) for m, t in zip(M_Nm, t_s)) * 2 / n
+    s = sum(m * math.sin(Omega_rad_s * t) for m, t in zip(M_Nm, t_s)) * 2 / n
+    return {"amp_1P_Nm": math.hypot(c, s), "mean_Nm": sum(M_Nm) / n, "DEL_Nm": max(M_Nm) - min(M_Nm)}
+'''
+
+
+class _FakeTurbine(sources.SupervisedTurbine):
+    """A stand-in for the step-04 turbine (plumbing only): steady 12 m/s, 10 rpm, collective pitch 5
+    deg, no turbulence, the nacelle into the wind unless set; the azimuth is set by the test."""
+
+    def __init__(self):                                   # noqa: D401 (no SupervisedTurbine set-up)
+        self.dt_s, self.inputs, self.yaw0, self.R, self.B = 0.05, [], 225.0, 60.0, 3
+        self.channels = dict(_SteadyRotor.channels)
+        self.t, self.psi, self.turb, self.U_mean, self.bank = 0.0, 90.0, 0.0, 12.0, None
+        self.wind_from, self.yaw, self.yaw_pq, self.spin = None, 225.0, None, True
+
+    def step(self):
+        self.t += self.dt_s
+        if self.spin:
+            self.psi = (self.psi - 60.0 * self.dt_s) % 360.0
+        return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -60.0, "pitch_deg": [5.0] * 3,
+                "yaw_deg": self.yaw, "values": {"U": 12.0, "rpm": 10.0}}
+
+    def set(self, key, value):
+        pass
+
+    def reset(self):
+        self.t = 0.0
+
+
+def _ipc_chain(toy_globals, flow=False):
+    """_FakeTurbine -> BladeLoads (toy J, uniform BEM table falling with pitch) -> IndividualPitch.
+    flow: a consistent toy table on a finer grid with the flow tables of every section (the insets):
+    a = 0.3, a' = 0.01, phi = atan(1/lambda), twist 5 deg so alpha = phi - 5 - beta, and a lift that
+    grows with alpha, Fn'/U^2 = 0.1 (alpha + 10) (1 + lambda^2) (U_rel^2 ~ U^2 (1 + lambda^2)),
+    Ft'/U^2 = 2."""
+    from windviz.live import ipc
+    n, L, r_hub = 20, 58.0, 2.0
+    r = (r_hub + np.linspace(0.5, L - 0.5, n)).tolist()
+    s = np.linspace(0.0, L, 30)
+    geo = {"cone_deg": 0.0, "tilt_deg": 0.0, "overhang_m": 5.0, "prebend_m": 0.0, "z_hub_m": 90.0,
+           "tower_z": [0.0, 88.0], "tower_D": [6.0, 4.0]}
+    struct = {"s_m": s.tolist(), "EI_Nm2": [1e10] * 30, "h_m": [2.0] * 30, "E_Pa": 4e10, "Xc_Pa": 6e8,
+              "Xt_Pa": 9e8, "gamma_m": 1.5, "m_SN": 10.0, "m_kg_m": [100.0] * 30, "rho_lam_kg_m3": 1900.0,
+              "clearance_inputs": geo, "modes_inputs": {}}
+
+    def flap_moment(r_m, Fn_N_m, r_hub_m):            # toy: sums of Fn (r - x) dr
+        rr, F = np.asarray(r_m), np.asarray(Fn_N_m)
+        dr = np.gradient(rr)
+        return {"M_Nm": [float(np.sum(F * dr * np.clip(rr - x, 0, None))) for x in [r_hub_m] + list(rr)]}
+
+    fns = {"flap_moment": flap_moment, "tip_deflection": lambda s_m, EI_Nm2, M_Nm: {"delta_m": [0.0]},
+           "fatigue_del": lambda h, rep, m, n_eq: {"DEL": [0.0], "cycles": [0]}, "clearance0_m": 10.0,
+           "f_flap_Hz": [0.7], "f_edge_Hz": [1.0], "blade_mass_kg": 2e4}
+    # Fn'/U^2 = 30 - 0.5 beta (N/m per (m/s)^2): less load at more pitch; the same at every lambda
+    fn = np.zeros((2, 2, n))
+    fn[:, 0, :], fn[:, 1, :] = 30.0, 30.0 - 0.5 * 30.0
+    bem = {"lambda": [1.0, 12.0], "pitch_deg": [0.0, 30.0], "fn_all": fn, "r_all_m": r, "r_hub_m": r_hub}
+    if flow:
+        lam, pit = np.linspace(1.0, 12.0, 23), np.linspace(-5.0, 30.0, 36)
+        sh = (lam.size, pit.size, n)
+        phi = np.broadcast_to(np.degrees(np.arctan(1.0 / lam))[:, None, None], sh).copy()
+        alpha = phi - 5.0 - pit[None, :, None]
+        fn = 0.1 * (alpha + 10.0) * (1.0 + lam[:, None, None] ** 2)
+        bem = {"lambda": lam.tolist(), "pitch_deg": pit.tolist(), "fn_all": fn, "r_all_m": r, "r_hub_m": r_hub,
+               "a_all": np.full(sh, 0.3), "ap_all": np.full(sh, 0.01), "phi_all": phi, "alpha_all": alpha,
+               "ft_all": np.full(sh, 2.0)}
+    base = _FakeTurbine()
+    bl = sources.BladeLoads(base, struct, fns, bem)
+    g = toy_globals
+    idata = {"coleman": g["coleman"], "flap_sensitivity": g["flap_sensitivity"], "ipc_gains": g["ipc_gains"],
+             "ipc_step": g["ipc_step"], "load_1p": g["load_1p"], "bandwidth_fraction": 0.2, "lowpass_fraction": 0.5,
+             "dbeta_max_deg": 4.0, "rate_max_deg_s": 8.0, "psi_off_rad": 0.0, "dt_s": 0.1, "m_slope": 10.0,
+             "n_eq_per_s": 5.0}
+    return base, ipc.IndividualPitch(bl, idata, 90.0, alpha=0.0, on=0)
+
+
+def test_coherence_factor_and_disk_mean():
+    """c_g = sqrt((1 - rho)/2) lies in (0, sqrt(1/2)) and grows with the distance (less correlated);
+    k_alpha is the disk mean of (1 + z/z_hub)^alpha (1 for alpha = 0; above 1 is not required)."""
+    from windviz.live import ipc
+    c1, c2 = ipc.coherence_factor(60.0, 12.0, 90.0), ipc.coherence_factor(240.0, 12.0, 150.0)
+    assert 0.0 < c1 < c2 < math.sqrt(0.5)
+    assert ipc.coherence_factor(1e-3, 12.0, 90.0) < 0.01
+    g = {}
+    exec(TOY_S, g)
+    _, ip = _ipc_chain(g)
+    assert ip.k_alpha(0.0) == pytest.approx(1.0)
+    rr, ps = np.meshgrid(np.linspace(0, 60, 400)[1:], np.linspace(0, 2 * np.pi, 400, endpoint=False))
+    want = np.sum((1 + rr * np.cos(ps) / 90.0) ** 0.3 * rr) / np.sum(rr)
+    assert ip.k_alpha(0.3) == pytest.approx(want, rel=2e-3)
+
+
+def test_ipc_uniform_wind_gives_equal_moments_and_no_offsets():
+    """Uniform wind, no shear, no yaw, no turbulence: the three moments are equal, the tilt and yaw
+    moments vanish, and IPC (switched on) commands no offsets; each blade is drawn at its pitch."""
+    g = {}
+    exec(TOY_S, g)
+    base, ip = _ipc_chain(g)
+    ip.set("ipc", 1)
+    for _ in range(int(10.0 / ip.dt_s)):
+        st = ip.step()
+    v = st["values"]
+    assert v["M1"] == pytest.approx(v["M2"]) and v["M2"] == pytest.approx(v["M3"])
+    assert abs(v["M_tilt"]) < 1e-9 * v["M1"] and abs(v["M_yaw"]) < 1e-9 * v["M1"]
+    assert max(abs(v["db1"]), abs(v["db2"]), abs(v["db3"])) < 1e-9
+    assert st["pitch_deg"] == pytest.approx([5.0] * 3)
+    json.dumps({"ch": ip.channels, "g": ip.groups, "in": ip.inputs})
+
+
+def test_ipc_shear_blade_order_and_control():
+    """Shear: the blade higher in the rotor carries more moment, and your coleman gets the blades in
+    YOUR order (psi_i = psi_1 + 2 pi i / 3, psi = 0 up): with blade 1 horizontal (psi_1 = 90 deg) your
+    blade 2 is at 330 deg (high) and blade 1 at 210 deg (low).  With IPC on (toy integral control)
+    the tilt moment shrinks, the offsets sum to zero and are added to the collective pitch."""
+    g = {}
+    exec(TOY_S, g)
+    base, ip = _ipc_chain(g)
+    ip.set("alpha", 0.3)
+    base.spin, base.psi = False, 0.0                     # page azimuth 0 = your psi_1 = 90 deg
+    st = ip.step()
+    f = g["CALLS"][-1][0]                                # the moments your coleman got (your order)
+    assert f[2] > f[0] > f[1]                            # 330 deg (high) > 90 deg (hub height) > 210 deg (low)
+    v = st["values"]
+    assert v["M2"] == pytest.approx(f[2] / 1e6) and v["M3"] == pytest.approx(f[1] / 1e6)   # page blades 2, 3
+    base.spin = True
+    ip.reset_ipc()
+    ip.set("alpha", 0.3)
+    tilt_off = []
+    for _ in range(int(30.0 / ip.dt_s)):
+        tilt_off.append(ip.step()["values"]["M_tilt"])
+    assert np.mean(tilt_off) > 0.0                       # shear: more load at the top
+    ip.set("ipc", 1)
+    for _ in range(int(120.0 / ip.dt_s)):
+        st = ip.step()
+    v = st["values"]
+    assert abs(v["M_tilt"]) < 0.2 * abs(np.mean(tilt_off))
+    assert v["db1"] + v["db2"] + v["db3"] == pytest.approx(0.0, abs=1e-9)
+    assert st["pitch_deg"] == pytest.approx([5.0 + v["db1"], 5.0 + v["db2"], 5.0 + v["db3"]])
+    assert v["Ki"] > 0.0 and ip.dMdb < 0.0
+    assert set(v) >= {"amp_1P", "DEL_1"} and not any(k.endswith("_off") for k in v)
+
+
+def test_ipc_insets_blade1_flow_and_the_turn():
+    """The insets' data: the twist recovered from the table (theta = phi - alpha - beta = 5 deg), blade
+    1's own wind replacing the rotor-averaged values in the aerodynamic inset, state["ipc"] with 3 x
+    16 stations; in shear blade 1's inflow angle swings around the turn, and with IPC on the blade
+    angle follows it, so the angle of attack swings less."""
+    g = {}
+    exec(TOY_S, g)
+    base, ip = _ipc_chain(g, flow=True)
+    assert ip.theta == pytest.approx(np.full(20, 5.0))
+    S = ip.ipc_setup()
+    assert len(S["rR"]) == 16 and S["dbmax_deg"] == 4.0 and S["M0_MNm"] > 0.0
+    ip.set("alpha", 0.3)
+    st = ip.step()
+    d, v = st["ipc"], st["values"]
+    assert st["sec_blade1"] and set(v) >= {"U_sec", "Vt_sec", "phi_sec", "alpha_sec", "Fn_sec", "W_sec"}
+    assert len(d["Un"]) == 3 and all(len(x) == 16 for x in d["Un"] + d["alpha"] + d["Fn"])
+    assert len(d["phi"]) == 16 and len(d["thb"]) == 16 and 0.0 <= d["psi1"] < 360.0
+    assert v["alpha_sec"] == pytest.approx(v["phi_sec"] - 5.0 - 5.0, abs=1e-6)     # alpha = phi - (theta + beta)
+    json.dumps(st)
+
+    def spread(n):                                       # blade 1 at the middle station, over n steps
+        ph, al = [], []
+        for _ in range(n):
+            s = ip.step()["ipc"]
+            ph.append(s["phi"][8]), al.append(s["alpha"][0][8])
+        return max(ph) - min(ph), max(al) - min(al)
+    ph_off, al_off = spread(int(12.0 / ip.dt_s))        # two turns (6 s each)
+    assert ph_off > 0.5 and al_off == pytest.approx(ph_off, rel=1e-6)   # no IPC: alpha swings with phi
+    ip.set("ipc", 1)
+    for _ in range(int(120.0 / ip.dt_s)):
+        ip.step()
+    ph_on, al_on = spread(int(12.0 / ip.dt_s))
+    assert al_on < 0.8 * al_off                          # the blade turns with the inflow
+
+
+def test_ipc_data_reads_visible_settings(tmp_path):
+    """homework.ipc_data with the toy S functions: the settings and DEL count from S's visible cases."""
+    from windviz.live import homework
+    pkg = _package_h(tmp_path, TOY_H)
+    (pkg / "ipc.py").write_text(TOY_S)
+    idata, why = homework.ipc_data(str(pkg), "NREL5MW")
+    assert idata is not None, why
+    assert idata["dt_s"] == 0.1 and idata["dbeta_max_deg"] == 4.0 and idata["bandwidth_fraction"] == 0.2
+    assert idata["n_eq_per_s"] == pytest.approx(5.0)
+    (pkg / "ipc.py").write_text("def coleman(f, p):\n    return {}\n")
+    idata, why = homework.ipc_data(str(pkg), "NREL5MW")
+    assert idata is None and "family S" in why

@@ -37,7 +37,7 @@ CAPABILITIES = [
     ("yaw", "yaw control: the wind direction turning, your industrial or PI yaw controller turning the nacelle, "
             "the power lost to yaw error (your cos^p fit), your running yaw score", ["U"], True),
     ("ipc", "individual pitch control: wind shear over the rotor, each blade's root moment, your Coleman "
-            "transforms and IPC controller pitching each blade", ["S"], False),
+            "transforms and IPC controller pitching each blade", ["S"], True),
     ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),
     ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),
 ]

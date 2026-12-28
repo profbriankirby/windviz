@@ -73,5 +73,11 @@ ul#notes { padding-left: 18px; color: #4a5560; }
 /* the blade-bending view's blade (lower left of the turbine view) */
 #inset2 { position: absolute; left: 8px; bottom: 104px; width: 175px; height: 330px; pointer-events: none;
           background: rgba(255,255,255,0.86); border: 1px solid #c8d0d8; border-radius: 6px; }
+/* the IPC inset's controls: the rotor map's quantity (under the left panel), the one-turn radius (above the right) */
+#ipcq { position: absolute; left: 8px; display: flex; gap: 0; }
+#ipcq button { padding: 1px 8px; background: #eef2f6; border: 1px solid #b8c2cc; font-size: inherit; }
+#ipcq button.on { background: #34495e; color: #fff; }
+#ipcrad { position: absolute; right: 12px; padding: 0 2px; color: #34495e; }
+#ipcrad input { vertical-align: middle; width: 5em; }
 /* the hidden attribute wins over any display rule (the insets are canvases) */
 [hidden] { display: none !important; }

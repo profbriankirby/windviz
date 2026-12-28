@@ -143,6 +143,25 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                 out = (_yaw.YawControl(out[0], yd, theta0=yaw_deg), out[1], out[2],
                        re.sub(r" ?\(build-up step 0[0-9]b?\)$", "", out[3]) + ", with your yaw control (build-up step 09)")
                 out[0].package_path = pkg_path
+    # step 09b: individual pitch control (your S) on the turbine with blade loads (steps 05-09)
+    if top_all >= 9.5 and "ipc" in caps["on"] and out[0].package_path is not None:
+        if layer(out[0], sources.SupervisedTurbine) is None or layer(out[0], sources.BladeLoads) is None:
+            out[2].append("individual pitch control needs your whole controller (step 04) and blade loads "
+                          "(step 05): no individual pitch control")
+        else:
+            from windviz.live import ipc as _ipc
+            (log or (lambda s: None))("preparing individual pitch control: the wind over the rotor (shear, yaw, "
+                                      "turbulence gradients), your coleman, flap_sensitivity, ipc_gains, ipc_step "
+                                      "every 0.1 s and load_1p every 5 s (family S)")
+            idata, why = homework.ipc_data(out[0].package_path, d["name"])
+            if idata is None:
+                out[2].append(why + ": no individual pitch control")
+            else:
+                pkg_path = out[0].package_path
+                out = (_ipc.IndividualPitch(out[0], idata, d["hub_height_m"]), out[1], out[2],
+                       re.sub(r" ?\(build-up step 0[0-9]b?\)$", "", out[3])
+                       + ", with your individual pitch control (build-up step 09b)")
+                out[0].package_path = pkg_path
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
@@ -445,6 +464,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     from windviz.live import yaw as _yaw
     if layer(src, _yaw.YawControl):            # step 09: the wind direction and the nacelle
         order = ("theta", "yaw_err", "yaw_rate", "power_MW", "cos_p", "U", "yaw_travel", "yaw_starts")
+    from windviz.live import ipc as _ipc
+    if layer(src, _ipc.IndividualPitch):       # step 09b: each blade's moment and pitch
+        order = ("M1", "M_tilt", "M_yaw", "db1", "amp_1P", "DEL_1", "U", "pitch")
     first = [k for k in order if k in src.channels]
 
     def setup():
@@ -456,6 +478,7 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
                 "tower": (dict(src.tower_setup(), z_hub_m=homework.support_hub_height(getattr(src, "turbine_name", None)))
                           if layer(src, sources.SupportLoads) else None),
                 "campbell": getattr(src, "campbell", None),
+                "ipc": layer(src, _ipc.IndividualPitch).ipc_setup() if layer(src, _ipc.IndividualPitch) else None,
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)
 
