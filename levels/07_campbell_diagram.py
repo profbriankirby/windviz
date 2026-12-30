@@ -1,17 +1,17 @@
 """
-07_campbell_diagram.py -- build-up step 07 of the live turbine view: the CAMPBELL DIAGRAM of the
+07_campbell_diagram.py -- level 07 of the live turbine view: the CAMPBELL DIAGRAM of the
 running turbine, from YOUR functions -- the tower's frequencies on its foundation and the soft-stiff
-window (family O), the rotating blade's flap and edge frequencies against rotor speed, the whirl of
-the rotor on its mount and the resonance crossings (family P).
+window (module O), the rotating blade's flap and edge frequencies against rotor speed, the whirl of
+the rotor on its mount and the resonance crossings (module P).
 
-Purpose: the seventh layer of the live simulator (windviz.live).  The turbine of steps 04-06 runs as
+Purpose: the seventh layer of the live simulator (windviz.live).  The turbine of levels 04-06 runs as
 before; the inset's new "Campbell" view plots every natural frequency against the rotor speed with
 the rotor orders 1P, 3P, 6P, 9P, and a line that follows the current rotor speed, so you watch the
 turbine run past (or through) its resonances.  Nothing vibrates yet: the loads stay quasi-static.
-The turbine vibrating in time (your Newmark, family Q) is step 07b.
+The turbine vibrating in time (your Newmark, module Q) is level 07b.
 
 Method (Burton et al. 2011, Wind Energy Handbook, Ch. 5 and 7; Hansen 2015, Aerodynamics of Wind
-Turbines, Ch. 12; course families O and P):
+Turbines, Ch. 12; course modules O and P):
   rotor orders          f = h n / 60 (Hz) for h = 1, 3, 6, 9 and rotor speed n (rpm): 1P from a mass
                         or pitch imbalance, 3P (6P, 9P) from each blade passing the tower or sweeping
                         through sheared wind
@@ -26,12 +26,12 @@ Turbines, Ch. 12; course families O and P):
                         the flap mode splits into backward and forward whirl near f_flap -/+ n/60
   crossings             your nP_crossings of every line with 1P, 3P, 6P, 9P inside the operating
                         range n_min..n_max
-Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; families O (with
+Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; modules O (with
 M) and P (with N) each add their lines, and E-H run the turbine (else the view falls back to an
-earlier step and says why).
+earlier level and says why).
 Outputs: a short summary printed below, then the page at http://127.0.0.1:<port>/; Ctrl+C stops.
 Data sources: the published tower, foundation, blade and rotor data from the public visible cases of
-families O and P (windviz.cases); turbine sheet and tables from your windpower package.
+modules O and P (windviz.cases); turbine sheet and tables from your windpower package.
 Units: Hz, rpm, m/s.  Packages: windviz (numpy).
 """
 
@@ -50,24 +50,24 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 07: the Campbell diagram from your O and P functions, marked with the running turbine's rotor speed.")
+print("Level 07: the Campbell diagram from your O and P functions, marked with the running turbine's rotor speed.")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
 print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "none"))
 
 # ---------------------------------------------------------------------------
-# 2. The turbine (steps 04-06) and the Campbell diagram
+# 2. The turbine (levels 04-06) and the Campbell diagram
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, step=7,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, level=7,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
@@ -97,9 +97,9 @@ if cb is not None:
         print("No crossings marked inside the range.")
     sc["notes"] = sc["notes"] + ["Campbell diagram from your O and P functions: see the inset's Campbell view"]
 else:
-    print("No Campbell diagram (families O and P add its lines).")
+    print("No Campbell diagram (modules O and P add its lines).")
 
-turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (step 04)
+turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (level 04)
 if turb is not None:
     U_start = U0 if U0 is not None else (turb.rated_speed_wind() or 10.0)
     turb.defaults(U0=U_start, turb=TURB)
@@ -118,4 +118,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 07b, the turbine vibrating in time (your Newmark, family Q).")
+print("Stopped.  Next: level 07b, the turbine vibrating in time (your Newmark, module Q).")

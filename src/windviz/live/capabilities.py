@@ -1,12 +1,12 @@
 """
 windviz.live.capabilities -- what the live view can show with the functions you have written.
 
-Each CAPABILITY names the course families whose functions it uses.  The live view includes only the
-capabilities whose families pass on their visible cases (windviz.unlock, the same test the design
-tool pages run), and lists the next few it could unlock.  A capability with no families is always
+Each CAPABILITY names the course modules whose functions it uses.  The live view includes only the
+capabilities whose modules pass on their visible cases (windviz.unlock, the same test the design
+tool pages run), and lists the next few it could unlock.  A capability with no modules is always
 on.  With no windpower folder at all, only those are on -- the view still runs.
 
-Build-up steps add capabilities here as they are built; planned ones are listed with built=False
+Levels add capabilities here as they are built; planned ones are listed with built=False
 so the page can say what comes next.
 Packages: standard library.
 """
@@ -46,10 +46,10 @@ CAPABILITIES = [
 def detect(package_dir=None, fresh=False):
     """{"passed": [letters], "versions": {letter: version}, "why": {letter: why it fails}, "on": [keys], "next": [[key, label, missing letters]], "message"}.
     Never raises: with no package, or a package that cannot be checked, only the capabilities that
-    need no family are on, and "message" says why."""
+    need no module are on, and "message" says why."""
     passed, msg, versions, why = set(), "", {}, {}
-    # only the families of BUILT capabilities are checked (checking runs your code on every
-    # visible case, and family H flies whole-turbine simulations: worth it only when it matters)
+    # only the modules of BUILT capabilities are checked (checking runs your code on every
+    # visible case, and module H flies whole-turbine simulations: worth it only when it matters)
     needed = sorted({f for _, _, fams, built in CAPABILITIES if built for f in fams})
     if package_dir is not None:
         try:
@@ -60,10 +60,10 @@ def detect(package_dir=None, fresh=False):
             versions = {k: r["passed"] for k, r in st.items() if r.get("passed")}
             why = {k: r.get("message", "") for k, r in st.items() if not r.get("passed")}
         except Exception as e:                      # a broken package must not stop the view
-            msg = "could not check your windpower folder (%s: %s); showing what needs no homework" % (
+            msg = "could not check your windpower folder (%s: %s); showing what needs no module" % (
                 type(e).__name__, e)
     else:
-        msg = "no windpower folder given: showing what needs no homework"
+        msg = "no windpower folder given: showing what needs no module"
     on = [k for k, _, fams, built in CAPABILITIES if built and set(fams) <= passed]
     nxt = [[k, lab, sorted(set(fams) - passed)] for k, lab, fams, built in CAPABILITIES
            if k not in on][:4]

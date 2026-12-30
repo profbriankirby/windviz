@@ -1,16 +1,16 @@
 """
-windviz.unlock -- which of your homework families pass, and so which views you can draw.
+windviz.unlock -- which of your modules pass, and so which views you can draw.
 
-A family passes when the module it asks for (e.g. windpower/pitch_control.py for control F) gives
+A module passes when the module it asks for (e.g. windpower/pitch_control.py for control F) gives
 the expected outputs on EVERY visible case of one of its versions -- the cases of its design tool
 page.  You may name your version (--version F2); otherwise windviz tries each version and keeps the
 one that passes.  A design assignment (B, windpower/blade.json) passes when the file meets one
 version's rules (number of sections, chord, twist and tip-speed-ratio ranges, airfoils).
-Cases that run a whole-turbine simulation (kind "simulation", family H's closed loop) are not run
+Cases that run a whole-turbine simulation (kind "simulation", module H's closed loop) are not run
 here; the family's other cases decide.
 
 Results are cached in <your windpower folder>/.windviz_cache.json, keyed by a fingerprint of the
-package's files: change any file and the families are checked again.
+package's files: change any file and the modules are checked again.
 Packages: standard library (numpy through the grading module).
 """
 
@@ -65,7 +65,7 @@ def _check_design(package_dir, fam, versions):
 
 
 def check_family(package_dir, letter, version=None):
-    """{"passed": version or None, "message": text, "n_cases": n} for one family."""
+    """{"passed": version or None, "message": text, "n_cases": n} for one module."""
     fam = cases.families()[letter]
     versions = [version] if version else list(fam["versions"])
     if fam["file"].endswith(".json"):
@@ -81,7 +81,7 @@ def check_family(package_dir, letter, version=None):
     best = (-1, None, "")
     for v in versions:
         cs = [c for c in cases.visible(v) if c.get("kind") != "simulation"]
-        if not cs:                                    # only whole-turbine simulations (family H)
+        if not cs:                                    # only whole-turbine simulations (module H)
             from windviz import simulate
             ok, msg = simulate.check(package_dir, v)
             if ok:
@@ -99,7 +99,7 @@ def check_family(package_dir, letter, version=None):
 
 
 def status(package_dir, versions=None, letters=None, fresh=False):
-    """{letter: check_family result} for the families asked (default all), cached (module header)."""
+    """{letter: check_family result} for the modules asked (default all), cached (module header)."""
     package_dir = Path(package_dir)
     versions = versions or {}
     fp = fingerprint(package_dir)

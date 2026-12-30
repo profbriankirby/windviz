@@ -146,7 +146,7 @@ def test_server_endpoints():
 
 
 # ---------------------------------------------------------------------------
-# 4. Step 02: the steady operating point from a family-C function
+# 4. Level 02: the steady operating point from a module-C function
 # ---------------------------------------------------------------------------
 # A TOY operating_points (not the course's method): a fixed tip-speed ratio of 7 below rated, the
 # rated speed and a pitch that grows with the wind above it, parked outside cut-in / cut-out.  It
@@ -213,7 +213,7 @@ def test_steady_source_from_a_c_function(tmp_path):
 
 
 def test_steady_falls_back_without_a_working_c(tmp_path):
-    """A C function that raises, a missing package, or your own rotor: step 01's constant speed,
+    """A C function that raises, a missing package, or your own rotor: level 01's constant speed,
     with a note saying why -- never an exception."""
     bad = _package(tmp_path, "def operating_points(U_m_s, turbine):\n    raise ValueError('not yet')\n")
     d, sc, _, _ = live.build("NREL5MW")
@@ -253,7 +253,7 @@ def test_engine_time_speed_envelope_and_long_steps():
 
 
 # ---------------------------------------------------------------------------
-# 5. Step 03: the rotor flown by a family-E torque_step (decision 9f)
+# 5. Level 03: the rotor flown by a module-E torque_step (decision 9f)
 # ---------------------------------------------------------------------------
 # A TOY torque_step (not the course's law): Q_gen = -k Omega^2 with no filter and no rate limit.
 TOY_E = '''
@@ -285,8 +285,8 @@ def _package_e(tmp_path, e_code):
 
 def test_torque_loop_balances_torques_and_parks(tmp_path):
     """In steady wind the rotor settles where Q_aero + Q_gen = 0 (J dOmega/dt = 0) and the power is
-    -Q_gen Omega eta; below cut-in the stand-in supervisor parks it; the step-02 path is kept
-    with step=2; a torque_step that raises falls back to step 02 with a note."""
+    -Q_gen Omega eta; below cut-in the stand-in supervisor parks it; the level-02 path is kept
+    with level=2; a torque_step that raises falls back to level 02 with a note."""
     pkg = _package_e(tmp_path, TOY_E)
     d, sc, _, _ = live.build("NREL5MW")
     caps = dict(_caps_with_steady())
@@ -308,7 +308,7 @@ def test_torque_loop_balances_torques_and_parks(tmp_path):
     src.set("U_mean", 1.0)                             # below cut-in: parked
     v = src.step()["values"]
     assert v["rpm"] == 0.0 and v["power_MW"] == 0.0
-    src2, _, _, label2 = live.make_source(d, sc, caps, str(pkg), U=8.0, step=2)
+    src2, _, _, label2 = live.make_source(d, sc, caps, str(pkg), U=8.0, level=2)
     assert isinstance(src2, sources.SteadyOperation) and "02" in label2
     (tmp_path / "b").mkdir()
     bad = _package_e(tmp_path / "b", "def torque_step(state, O, p, dt, params):\n    raise ValueError('not yet')\n")
@@ -329,7 +329,7 @@ def test_turbulence_bank_is_normalized_and_loops():
 
 
 # ---------------------------------------------------------------------------
-# 6. Step 04: a family-H controller in the course plant (decision 9g)
+# 6. Level 04: a module-H controller in the course plant (decision 9g)
 # ---------------------------------------------------------------------------
 # A TOY controller (not the course's): brake on and feathered below 3 m/s; otherwise brake off,
 # fine pitch and Q_gen = -k Omega^2.  It reports the supervisor mode as a string.
@@ -359,7 +359,7 @@ def test_supervised_turbine_starts_runs_and_brakes(tmp_path):
     """From parked and feathered with the brake on: the pitch comes in at the actuator's rate limit,
     the rotor spins up to where Q_aero + Q_gen = 0 and the mode reads 'running'; in calm wind the
     controller brakes and the brake (Coulomb) holds the rotor at zero speed.  A controller that
-    raises at rest falls back to an earlier step with a note."""
+    raises at rest falls back to an earlier level with a note."""
     pkg = _package_h(tmp_path, TOY_H)
     d, sc, _, _ = live.build("NREL5MW")
     caps = dict(_caps_with_steady())
@@ -393,7 +393,7 @@ def test_supervised_turbine_starts_runs_and_brakes(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 7. Step 05: quasi-static blade loads around a running source (decision 9k)
+# 7. Level 05: quasi-static blade loads around a running source (decision 9k)
 # ---------------------------------------------------------------------------
 class _SteadyRotor:
     """A stand-in running source: steady wind 10 m/s, 10 rpm, pitch 0 (plumbing only)."""
@@ -481,7 +481,7 @@ def test_blade_loads_quasi_static():
 
 
 class _ThrustRotor(_SteadyRotor):
-    """_SteadyRotor with thrust and aerodynamic torque (step 06's inputs)."""
+    """_SteadyRotor with thrust and aerodynamic torque (level 06's inputs)."""
     channels = dict(_SteadyRotor.channels,
                     thrust_kN={"label": "rotor thrust", "sym": "T", "unit": "kN", "family": None},
                     Q_aero={"label": "aerodynamic torque", "sym": "Q_aero", "unit": "MN m", "family": None})
@@ -536,7 +536,7 @@ def test_support_loads_quasi_static():
 
 
 # ---------------------------------------------------------------------------
-# Step 07: the Campbell diagram from toy O and P functions (NOT the course's methods)
+# Level 07: the Campbell diagram from toy O and P functions (NOT the course's methods)
 # ---------------------------------------------------------------------------
 TOY_O = '''
 def support_modes(**kw):
@@ -601,8 +601,8 @@ def test_campbell_from_toy_o_and_p(tmp_path):
     assert [k["kind"] for k in c["curves"]] == ["tower", "tower2"] and any("blade_campbell" in n for n in c["notes"])
 
 
-# ---- step 07b: the vibrating turbine's wiring ----
-# A toy family Q, NOT the course's methods: the "integrator" returns the quasi-static deflection
+# ---- level 07b: the vibrating turbine's wiring ----
+# A toy module Q, NOT the course's methods: the "integrator" returns the quasi-static deflection
 # F/k (no dynamics at all), so the test checks only how the layer builds forces, calls your
 # functions and reports their results.
 class _ToyQ:
@@ -629,7 +629,7 @@ class _ToyQ:
 
 
 def _toy_dynamics_chain():
-    """A fake step-06 source (a turbine, then step-05 and step-06 shells) with fixed loads."""
+    """A fake level-06 source (a turbine, then level-05 and level-06 shells) with fixed loads."""
     from windviz.live import dynamics
 
     class Base:
@@ -690,7 +690,7 @@ def test_turbine_dynamics_wiring_with_a_quasi_static_toy():
     assert v["M_base_dyn"] == pytest.approx(v["M_base"]) and v["M_base"] == pytest.approx(50.0)
     assert v["tip_dyn"] == pytest.approx(0.5) and v["zeta_fa"] == pytest.approx(6.0)
     assert len(st["defl_b"]) == 3 and st["defl_b"][0][-1] == pytest.approx(0.5)
-    # torque only (m_ss = m_fa here); no family-R tower block in the toy: phi_roll = -1.5 / H
+    # torque only (m_ss = m_fa here); no module-R tower block in the toy: phi_roll = -1.5 / H
     assert v["x_ss_qs"] == pytest.approx(-1.5 / 80.0 * 3.0e6 / k_fa, rel=1e-9)
     # pitch error on blade 1: its thrust + 1000 N/deg (toy), its tip scaled by dT/(T/B); drawn pitched
     src.set("dpitch", 1.0)
@@ -781,7 +781,7 @@ def test_tower_damping_wiring_with_toy_functions():
     for _ in range(20):
         st = src.step()
     v, td = st["values"], src.td
-    # your tower_rhs's acceleration = the modal equation's, from the step-07b state
+    # your tower_rhs's acceleration = the modal equation's, from the level-07b state
     w = 2 * np.pi * td.f[:2]
     a_ref = (td.F[:2] - 2 * td.zeta[:2] * td.m[:2] * w * td.v[:2] - td.m[:2] * w * w * td.x[:2]) / td.m[:2]
     assert src._accelerations() == pytest.approx(tuple(a_ref), rel=1e-9, abs=1e-12)
@@ -882,7 +882,7 @@ def test_twin_of_rebuilds_an_independent_chain():
 
 
 def test_turbine_sheet_changes_replace_given_values(tmp_path):
-    """Build-up step 08's resonance scenes change GIVEN data on a copy of the turbine sheet
+    """Level 08's resonance scenes change GIVEN data on a copy of the turbine sheet
     (the file is untouched); a section or key the sheet does not have raises, so a typo cannot
     silently change nothing."""
     from windviz.live import homework
@@ -930,7 +930,7 @@ def test_tower_damping_pitch_loop_slider_reaches_both_turbines():
 
 
 # ---------------------------------------------------------------------------
-# 12. Step 09: yaw control (decision 9u) with TOY family-U functions (not the course's)
+# 12. Level 09: yaw control (decision 9u) with TOY family-U functions (not the course's)
 # ---------------------------------------------------------------------------
 TOY_U = '''
 import math
@@ -981,10 +981,10 @@ def test_yaw_control_turns_the_nacelle_and_costs_power(tmp_path):
     caps = dict(_caps_with_steady())
     caps["on"] = caps["on"] + ["torque_control", "start_stop", "yaw"]
     caps["passed"] = ["C", "E", "F", "G", "H", "U"]
-    src, xy, notes, label = live.make_source(d, sc, caps, str(pkg), U=8.0, yaw_deg=200.0, step=9)
+    src, xy, notes, label = live.make_source(d, sc, caps, str(pkg), U=8.0, yaw_deg=200.0, level=9)
     yc = live.layer(src, yaw.YawControl)
     assert yc is not None, notes
-    assert "build-up step 09" in label
+    assert "level 09" in label
     for k in ("theta", "phi_nac", "yaw_err", "yaw_rate", "cos_p", "cos_p_mean", "yaw_travel", "U_eff"):
         assert k in src.channels
     json.dumps({"ch": src.channels, "g": src.groups, "in": src.inputs})
@@ -1021,19 +1021,19 @@ def test_yaw_control_turns_the_nacelle_and_costs_power(tmp_path):
 
 
 def test_yaw_falls_back_without_family_u(tmp_path):
-    """No yaw.py in the package: the step-04 turbine runs, with a note saying why."""
+    """No yaw.py in the package: the level-04 turbine runs, with a note saying why."""
     from windviz.live import yaw
     pkg = _package_h(tmp_path, TOY_H)
     d, sc, _, _ = live.build("NREL5MW")
     caps = dict(_caps_with_steady())
     caps["on"] = caps["on"] + ["torque_control", "start_stop", "yaw"]
-    src, _, notes, _ = live.make_source(d, sc, caps, str(pkg), U=8.0, step=9)
+    src, _, notes, _ = live.make_source(d, sc, caps, str(pkg), U=8.0, level=9)
     assert live.layer(src, yaw.YawControl) is None and isinstance(src, sources.SupervisedTurbine)
     assert any("no yaw control" in n for n in notes)
 
 
 # ---------------------------------------------------------------------------
-# 13. Step 09b: individual pitch control (decision 9u) with TOY family-S functions (not the course's)
+# 13. Level 09b: individual pitch control (decision 9u) with TOY family-S functions (not the course's)
 # ---------------------------------------------------------------------------
 TOY_S = '''
 import math
@@ -1070,7 +1070,7 @@ def load_1p(t_s, M_Nm, Omega_rad_s, m_slope, n_eq):
 
 
 class _FakeTurbine(sources.SupervisedTurbine):
-    """A stand-in for the step-04 turbine (plumbing only): steady 12 m/s, 10 rpm, collective pitch 5
+    """A stand-in for the level-04 turbine (plumbing only): steady 12 m/s, 10 rpm, collective pitch 5
     deg, no turbulence, the nacelle into the wind unless set; the azimuth is set by the test."""
 
     def __init__(self):                                   # noqa: D401 (no SupervisedTurbine set-up)
@@ -1252,4 +1252,4 @@ def test_ipc_data_reads_visible_settings(tmp_path):
     assert idata["n_eq_per_s"] == pytest.approx(5.0)
     (pkg / "ipc.py").write_text("def coleman(f, p):\n    return {}\n")
     idata, why = homework.ipc_data(str(pkg), "NREL5MW")
-    assert idata is None and "family S" in why
+    assert idata is None and "module S" in why

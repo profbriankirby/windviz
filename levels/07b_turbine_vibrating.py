@@ -1,22 +1,22 @@
 """
-07b_turbine_vibrating.py -- build-up step 07b of the live turbine view: the turbine VIBRATING in time.
+07b_turbine_vibrating.py -- level 07b of the live turbine view: the turbine VIBRATING in time.
 The tower's first fore-aft and side-side modes and each blade's first flap mode are integrated by
-YOUR newmark_modal (family Q), damped by YOUR aero_damping, and forced by a rotor mass imbalance (ice
+YOUR newmark_modal (module Q), damped by YOUR aero_damping, and forced by a rotor mass imbalance (ice
 or snow), a pitch error on one blade and the load each blade loses as it passes the tower.
 
-Purpose: the eighth layer of the live simulator (windviz.live).  Steps 05-06 bent the blades and the
-tower at once to the present load (quasi-static); step 07 showed where the resonances are.  Now the
+Purpose: the eighth layer of the live simulator (windviz.live).  Levels 05-06 bent the blades and the
+tower at once to the present load (quasi-static); level 07 showed where the resonances are.  Now the
 structure has mass and stiffness and lags, overshoots and rings: compare the flexible tower with a
 rigid one, watch the side-side mode (hardly damped) sway under an imbalance, and see the running
 dynamic amplification of the tower-base fatigue load.
 
 Method (Clough & Penzien, Dynamics of Structures, ch. 2 and 8; Burton et al. 2011, Wind Energy
-Handbook, ch. 5; course family Q; full statement in windviz.live.dynamics):
+Handbook, ch. 5; course module Q; full statement in windviz.live.dynamics):
   modal equations     m x'' + c x' + k x = F(t) for the tower's fore-aft and side-side modes (x: top
                       deflection) and each blade's flap mode (x: tip deflection); k = m (2 pi f)^2
   time integration    your newmark_modal (average acceleration), one call per plant step
   frequencies         your support_modes (O, on the foundation) and blade_campbell (P, stiffened
-                      with speed), as in the Campbell diagram of step 07
+                      with speed), as in the Campbell diagram of level 07
   damping             tower fore-aft: 1 % structural + your aero_damping; side-side: 1 % only;
                       blade flap: 0.5 % structural + c_aero from your BEM's section loads (T)
   forces              thrust T and torque Q of the running turbine; a mass imbalance dS Omega^2
@@ -27,12 +27,12 @@ Handbook, ch. 5; course family Q; full statement in windviz.live.dynamics):
                       accelerations, blade-1 tip and root moment, your imbalance_response's
                       predicted 1P sway, your dynamic_amplification of the base DEL every 10 s
 Inputs: the parameters below; on the page, three new sliders (imbalance %, pitch error deg, passing
-load %), all 0 at the start.  PACKAGE: the folder holding your windpower package; families M-Q (with
-the earlier families that run the turbine and its loads) unlock this step, else the view falls back
-to an earlier step and says why.
+load %), all 0 at the start.  PACKAGE: the folder holding your windpower package; modules M-Q (with
+the earlier modules that run the turbine and its loads) unlock this level, else the view falls back
+to an earlier level and says why.
 Outputs: a short summary printed below, then the page at http://127.0.0.1:<port>/; Ctrl+C stops.
 Data sources: the published tower, foundation and blade data and the modal masses from the public
-visible cases of families O, P and Q (windviz.cases); turbine sheet and tables from your package.
+visible cases of modules O, P and Q (windviz.cases); turbine sheet and tables from your package.
 Units: m, m/s^2, MN m, %, Hz.  Packages: windviz (numpy).
 """
 
@@ -54,32 +54,32 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 from windviz.live import dynamics             # noqa: E402
 
-print("Step 07b: the turbine vibrating -- tower and blade modes in time by your Newmark (family Q).")
+print("Level 07b: the turbine vibrating -- tower and blade modes in time by your Newmark (module Q).")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
 print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "none"))
 
 # ---------------------------------------------------------------------------
-# 2. The turbine (steps 04-07) and its vibration
+# 2. The turbine (levels 04-07) and its vibration
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, step=7.5,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, level=7.5,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
 sc["notes"] = sc["notes"] + notes + more
 
 dyn = live.layer(src, dynamics.TurbineDynamics)
-turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (step 04)
+turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (level 04)
 if dyn is not None:
     D = dyn.dyn
     print("Tower modes (your O, Q's modal masses): fore-aft %.3f Hz, %.0f t; side-side %.3f Hz, %.0f t; 1 %% structural damping."
@@ -121,4 +121,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 08, active tower damping (your family R).")
+print("Stopped.  Next: level 08, active tower damping (your module R).")

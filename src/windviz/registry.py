@@ -1,7 +1,7 @@
 """
 windviz.registry -- the views and what unlocks them.
 
-Each view has LEVELS, from the simplest to the richest.  A level names the course families
+Each view has LEVELS, from the simplest to the richest.  A level names the course modules
 (letters) whose functions it uses; it is unlocked when all of them pass (windviz.unlock).  The
 view draws its highest unlocked level; `windviz list` shows the next level and what it needs.
 
@@ -65,7 +65,7 @@ def unlocked_level(view, passed):
 
 
 def next_level(view, passed):
-    """(level index, the families still missing) of the next level, or None at the top."""
+    """(level index, the modules still missing) of the next level, or None at the top."""
     lv = unlocked_level(view, passed)
     levels = VIEWS[view]["levels"]
     if lv + 1 >= len(levels):

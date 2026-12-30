@@ -1,5 +1,5 @@
 """
-windviz.live.damping -- build-up step 08: ACTIVE TOWER DAMPING on the vibrating turbine of step
+windviz.live.damping -- level 08: ACTIVE TOWER DAMPING on the vibrating turbine of step
 07b, by YOUR family-R functions, beside an undamped twin of the same turbine in the same wind.
 
 Purpose: show what each damper does and what it costs.  The fore-aft damper pitches the blades
@@ -10,17 +10,17 @@ number added to zeta: it comes out of the simulation, because the pitch incremen
 thrust through the rotor's C_T table and the torque increment changes the reaction on the tower.
 
 Method (Bossanyi, "Wind turbine control for load reduction", Wind Energy 6, 2003; the course's
-family R and turbine_dynamics step 10h):
+module R and turbine_dynamics step 10h):
   measurement      the tower-top accelerations a_fa, a_ss from YOUR tower_rhs, given the modal
-                   state of step 07b (x, v; tower-top deflection as the coordinate) and the forces
+                   state of level 07b (x, v; tower-top deflection as the coordinate) and the forces
                    it carries, written as an effective thrust F_fa / phi_hub and generator torque
                    -F_ss / phi_roll (so your tower_rhs's phi_hub T and phi_roll (-Q_gen) give
-                   back the modal forces), with the modal f, m and zeta of step 07b (structural +
+                   back the modal forces), with the modal f, m and zeta of level 07b (structural +
                    YOUR aero_damping):  a = (F - c v - k x) / m,  c = 2 zeta m omega, k = m omega^2
   velocity         each damper integrates its acceleration with a leaky integrator (YOUR
                    fa_damper_step, ss_damper_step):  v_est' = a - omega_c v_est
   fore-aft         dbeta = G_fa(beta) v_est,fa, only above the on-pitch (above rated), added to
-                   YOUR controller's pitch demand (family H); G_fa from YOUR damper_gains:
+                   YOUR controller's pitch demand (module H); G_fa from YOUR damper_gains:
                    added damping 2 zeta_add m omega = -phi_hub (dT/dbeta) G_fa, with YOUR
                    thrust_slope's dT/dbeta along the rated-power line
   side-side        dQ = G_ss v_est,ss (limited), while generating, added to YOUR controller's
@@ -32,18 +32,18 @@ family R and turbine_dynamics step 10h):
                    increments act on the next plant step (0.05 s, small against a tower period of
                    3-6 s)
   coupling         both turbines' rotors work in the wind relative to the tower top,
-                   U_r = U - phi_hub v_fa (family R's plant, courseware.plant_tower): the fore-aft
-                   mode's aerodynamic damping comes out of the thrust (step 07b's zeta term from
+                   U_r = U - phi_hub v_fa (module R's plant, courseware.plant_tower): the fore-aft
+                   mode's aerodynamic damping comes out of the thrust (level 07b's zeta term from
                    YOUR aero_damping is then dropped, and kept as the expected value), and the rotor
                    speed feels the tower rocking, which is what the notch keeps from your
                    speed controller
   twin             a second, independent copy of the whole turbine (your controller, loads and
-                   Newmark, steps 04-07b) with no dampers and no notch, given the same wind
+                   Newmark, levels 04-07b) with no dampers and no notch, given the same wind
                    (the same turbulence record, mean wind and sliders, in step): its tower motion,
                    pitch and power are drawn in gray beside the damped turbine's
-  comparison       every 10 s YOUR dynamic_amplification (family Q) of the last 10 minutes of the
+  comparison       every 10 s YOUR dynamic_amplification (module Q) of the last 10 minutes of the
                    two turbines' tower-base moments (m = 4): the ratio DEL(damped) / DEL(twin),
-                   fore-aft (M_dyn of step 07b) and side-side (k_ss x_ss H)
+                   fore-aft (M_dyn of level 07b) and side-side (k_ss x_ss H)
   expected damping zeta_fa = structural + YOUR aero_damping + the target zeta_add,fa while the
                    damper acts (pitch above its on-pitch); zeta_ss = structural +
                    zeta_add,ss while generating
@@ -101,7 +101,7 @@ class _Coupling:
 
 
 class TowerDamping:
-    """Active tower damping (module header).  inner: the step-07b source (TurbineDynamics on top);
+    """Active tower damping (module header).  inner: the level-07b source (TurbineDynamics on top);
     dd: homework.damping_data's result; twin: twin_of(inner), the undamped copy."""
 
     FORWARD = TurbineDynamics.FORWARD
@@ -332,7 +332,7 @@ class TowerDamping:
             tw[key].update(f_Hz=float(td.f[j]), m_kg=float(td.m[j]), zeta=float(td.zeta[j]),
                            k_N_m=float(td.m[j]) * om * om)
         # the forces as the thrust and generator torque your tower_rhs multiplies by the block's own
-        # lever arms, so it gets back exactly the modal forces of step 07b
+        # lever arms, so it gets back exactly the modal forces of level 07b
         T_eff = float(td.F[0]) / float(tw["fore_aft"]["phi_hub"])
         Q_eff = -float(td.F[1]) / float(tw["side_side"]["phi_roll_rad_m"])
         d = self.Rf.tower_rhs(x_fa_m=[float(td.x[0])], v_fa_m_s=[float(td.v[0])], x_ss_m=[float(td.x[1])],

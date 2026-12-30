@@ -2,12 +2,12 @@
 windviz.live.sources -- what drives the live view: a SOURCE advances the turbine in time and reports
 its state and signals.  The engine (windviz.live.engine) calls a source; the page draws what it gets.
 
-The source interface (any object with these attributes works; later build-up steps add sources
-driven by your homework functions -- your controller, your loads, your yaw controller):
+The source interface (any object with these attributes works; later levels add sources
+driven by your module functions -- your controller, your loads, your yaw controller):
   dt_s              time step of the source (s)
   channels          {key: {"label", "sym", "unit", "family"}} ("sym": an ASCII symbol such as "Omega"
                     or "V_tip", shown as a Greek letter with a subscript): the signals it reports; "family" names the
-                    course family whose functions compute it (None for plain kinematics); a
+                    course module whose functions compute it (None for plain kinematics); a
                     DISCRETE state (a mode, a region, a switch) also gives "levels", its possible
                     values: the page then fixes the chart's scale to them, labels each on the
                     axis and draws the trace as steps; "max" (a fixed top of the scale, exceeded
@@ -15,7 +15,7 @@ driven by your homework functions -- your controller, your loads, your yaw contr
                     optional
   groups            optional {name: {"label", "members": [keys], "names": [short names for the title]}}:
                     LINKED signals of one unit (e.g. the
-                    torques on the rotor): each keeps its own row in the table, under its family,
+                    torques on the rotor): each keeps its own row in the table, under its module,
                     but checking one checks them all and plots them together on one chart
   inputs            [{"key", "label", "unit", "min", "max", "step", "value"}]: settings the page
                     shows as sliders; set(key, value) changes one
@@ -74,7 +74,7 @@ def section_state(src, U, Om, beta, CT):
     r = sec["r_m"]
     bem = getattr(src, "section_bem", None)
     if bem is not None:
-        # YOUR BEM (family T bem_sections), tabulated at start-up (homework.section_tables)
+        # YOUR BEM (module T bem_sections), tabulated at start-up (homework.section_tables)
         if Om <= 0:
             return {"a": 0.0, "a_t": 0.0, "W_sec": U, "phi_sec": 90.0, "alpha_sec": 90.0 - (sec["twist_deg"] + beta),
                     "swirl_sec": 0.0, "Fn_sec": 0.0, "Ft_sec": 0.0}
@@ -120,7 +120,7 @@ def add_section(src, bem=None):
         src.section = dict(src.section, r_m=bem["r_m"])         # your rotor's section radius
     how = "your BEM, T" if bem is not None else "momentum, from C_T"
     fam = "T" if bem is not None else None
-    # listed with the plant: right after the last signal without a family
+    # listed with the plant: right after the last signal without a module
     keys = list(src.channels)
     last = max([i for i, k in enumerate(keys) if src.channels[k]["family"] == fam], default=len(keys) - 1)
     new = {}
@@ -156,7 +156,7 @@ def thrust_peak(src, S):
 
 
 def lam_star_schedule(S, R):
-    """The design tip-speed ratio lambda* (where C_P peaks) from a family-C schedule:
+    """The design tip-speed ratio lambda* (where C_P peaks) from a module-C schedule:
     lambda = Omega R / U at the running point of highest C_P."""
     U, Om, cp = (np.asarray(S[k], float) for k in ("U_m_s", "Omega_rad_s", "Cp"))
     ok = (np.asarray(S["brake_on"]) < 0.5) & (U > 0.1)
@@ -238,7 +238,7 @@ def mark_design(channels, lam_star=None, V_tip=None, rpm=None, P_MW=None, Q_MNm=
 
 
 class ConstantSpeed:
-    """The rotor turning at a constant speed (build-up step 01): kinematics only.
+    """The rotor turning at a constant speed (level 01): kinematics only.
       azimuth psi(t) = psi0 - Omega t    (clockwise seen from upwind)
       tip speed      V_tip = Omega R
       blade passing  f_3P = B Omega / (2 pi)   (the frequency at which blades pass the tower)
@@ -287,17 +287,17 @@ class ConstantSpeed:
         f1 = self.rpm / 60.0                    # 1P (Hz)
         return {"t_s": self.t, "psi_deg": self.psi, "omega_deg_s": -om,
                 "pitch_deg": [self.pitch] * self.B, "yaw_deg": self.yaw,
-                "wind_from_deg": self.yaw,      # step 01 has no wind: shown aligned with the rotor
+                "wind_from_deg": self.yaw,      # level 01 has no wind: shown aligned with the rotor
                 "values": {"rpm": self.rpm, "tip_speed": self.rpm * np.pi / 30.0 * self.R,
                            "azimuth": self.psi, "f_1P": f1, "f_3P": self.B * f1, "yaw": self.yaw}}
 
 
 class SteadyOperation:
-    """The turbine at its steady operating point for the wind speed you set (build-up step 02).
+    """The turbine at its steady operating point for the wind speed you set (level 02).
 
     Nothing here is dynamic: at each wind speed the rotor speed, pitch and power are YOUR family-C
     schedule (operating_points), computed once at start-up on a grid of wind speeds and interpolated
-    linearly between them (region and brake: the grid point at or below).  With family T, the thrust
+    linearly between them (region and brake: the grid point at or below).  With module T, the thrust
     coefficient comes from YOUR performance tables at the operating point:
       tip-speed ratio  lambda = Omega R / U
       thrust           T = 1/2 rho pi R^2 U^2 C_T(lambda, beta)     (0 when parked: the parked
@@ -444,22 +444,22 @@ class SteadyOperation:
 
 
 class TorqueLoop:
-    """YOUR torque law flying the rotor in turbulent wind (build-up step 03): the first dynamic
+    """YOUR torque law flying the rotor in turbulent wind (level 03): the first dynamic
     source.  The rotor is the course's plant (the one that grades the capstone, control H):
       rotor        J dOmega/dt = Q_aero + Q_gen            (classical RK4 over each step dt,
                                                             Q_gen held over the step)
       aerodynamics Q_aero = 1/2 rho pi R^3 U^2 C_Q(lambda, beta),  lambda = Omega R / U
                    (the package's steady-BEM table, bilinear, clipped to its edges)
-      generator    Q_gen = YOUR torque_step (family E) on the measured speed, clipped to
+      generator    Q_gen = YOUR torque_step (module E) on the measured speed, clipped to
                    [-Q_max, 0] (it can only brake the rotor)
       power        P_elec = -Q_gen Omega eta
-      thrust       T = 1/2 rho pi R^2 U^2 C_T(lambda, beta)   (your C_T with family T, else the
+      thrust       T = 1/2 rho pi R^2 U^2 C_T(lambda, beta)   (your C_T with module T, else the
                    package's table)
     Wind: the mean speed you set plus turbulence rebuilt from the course's rotor-averaged winds
     (homework.turbulence_bank): U(t) = U_mean + s sigma_1(U_mean) f(t), s the turbulence slider (1 =
     IEC class B normal turbulence).
-    PITCH IS A STAND-IN until step 04 brings your pitch controller (F): where your steady schedule
-    (family C) is in region 3 at the present wind, the blades follow its pitch, moved at most at
+    PITCH IS A STAND-IN until level 04 brings your pitch controller (F): where your steady schedule
+    (module C) is in region 3 at the present wind, the blades follow its pitch, moved at most at
     the actuator's rate; elsewhere they stay at fine pitch (pitch_min), as the torque law assumes
     (it switches to region 3 when the pitch exceeds pitch_rgn3_deg, about 1 deg).  So above rated
     the rotor speed is held only roughly; your pitch controller does it properly.
@@ -590,7 +590,7 @@ class TorqueLoop:
         return max(0.0, self.U_mean + self.turb * self._sig1(self.U_mean) * fx)
 
     def schedule_at(self, U, key):
-        """Your steady schedule (family C) at wind U, kept inside cut-in..cut-out (no parking)."""
+        """Your steady schedule (module C) at wind U, kept inside cut-in..cut-out (no parking)."""
         return self._interp(min(max(U, self.cut[0] + 1e-3), self.cut[1] - 1e-3), key)
 
     def _at_or_below(self, U, key):
@@ -720,8 +720,8 @@ MODES = ("parked", "starting", "running", "stopping")     # the supervisor's mod
 
 
 class SupervisedTurbine:
-    """YOUR whole controller (family H: your torque law E, pitch controller F and supervisor G
-    inside controller_step) running the course's plant in turbulent wind (build-up step 04): the
+    """YOUR whole controller (module H: your torque law E, pitch controller F and supervisor G
+    inside controller_step) running the course's plant in turbulent wind (level 04): the
     turbine starts parked and feathered with the brake on, and your supervisor starts it, runs it
     and stops it.  The plant is the one that grades the capstone (courseware.plant), step by step:
       measurements   t_s, dt_s, Omega_rad_s, pitch_deg (the actual pitch), U_m_s (the hub-point
@@ -743,11 +743,11 @@ class SupervisedTurbine:
     falls below the restart speed.
     controller: homework.controller's result; table: the package's table (Cp, CQ, CT arrays);
     schedule: homework.steady_schedule's result or None (only for the chart curves).
-    hook (build-up step 08, None before): an object with measure_speed(Omega) -> the rotor speed
-    your controller is given (the notch filter of family R), and dbeta_deg, dQ_Nm, the active tower
+    hook (level 08, None before): an object with measure_speed(Omega) -> the rotor speed
+    your controller is given (the notch filter of module R), and dbeta_deg, dQ_Nm, the active tower
     dampers' increments added to your controller's pitch demand and generator torque (the sum is
     clipped as your torque is: to [-Q_max, 0]), and rotor_wind(U) -> the wind the rotor works in,
-    relative to the moving tower top, U - phi_hub v_fa (family R's plant: the aerodynamic damping of
+    relative to the moving tower top, U - phi_hub v_fa (module R's plant: the aerodynamic damping of
     the fore-aft mode then comes out of the thrust, and the rotor speed feels the tower rocking).
     The reported U stays the free wind.
     """
@@ -762,11 +762,11 @@ class SupervisedTurbine:
         self.R, self.B, self.dt_s = float(R_m), int(B), float(dt_s)
         self.tab, self.bank, self.ct, self.S = table, bank, ct, schedule
         self.fn, self.params = controller
-        # region_fn(Omega, beta) -> your torque law's region (family E) at the present speed and
+        # region_fn(Omega, beta) -> your torque law's region (module E) at the present speed and
         # pitch; your controller reports only its mode, so this is shown beside it (None: not shown)
         self.region_fn = region_fn
-        self.hook = None                                     # step 08's tower dampers (class docstring)
-        # step 09's yaw (windviz.live.yaw sets them): the direction the wind comes from (deg; None:
+        self.hook = None                                     # level 08's tower dampers (class docstring)
+        # level 09's yaw (windviz.live.yaw sets them): the direction the wind comes from (deg; None:
         # straight into the rotor) and your cos^p exponents (p power, q thrust) of the yaw loss
         self.wind_from, self.yaw_pq = None, None
         dr, op, sup = sheet["drivetrain"], sheet["operation"], sheet.get("supervisor", {})
@@ -925,11 +925,11 @@ class SupervisedTurbine:
         U, Un = self._winds(t)
         hk = self.hook
         Uf = U                                               # the free rotor-averaged wind (m/s)
-        if hk is not None and hasattr(hk, "rotor_wind"):     # step 08: the rotor works in the wind
+        if hk is not None and hasattr(hk, "rotor_wind"):     # level 08: the rotor works in the wind
             U = hk.rotor_wind(U)                             # relative to the moving tower top
-        # step 09: yaw error e = wrap(wind_from - nacelle position).  The rotor works in
+        # level 09: yaw error e = wrap(wind_from - nacelle position).  The rotor works in
         # U_eff = U cos^(p/3) e, so P ~ U_eff^3 falls as cos^p e below rated; the thrust is scaled by
-        # cos^(q - 2p/3) e on top of U_eff^2, so it falls as cos^q e (family U's cos^p model)
+        # cos^(q - 2p/3) e on top of U_eff^2, so it falls as cos^q e (module U's cos^p model)
         tf = 1.0
         if self.wind_from is not None and self.yaw_pq is not None:
             p_, q_ = self.yaw_pq
@@ -1000,7 +1000,7 @@ class SupervisedTurbine:
              "region": self.region_fn(Om, self.beta) if (self.region_fn is not None and Om > 0) else 0.0,
              "thrust_kN": 0.5 * self.rho * math.pi * self.R ** 2 * U * U * ctv * tf / 1e3}
         if self.wind_from is not None:
-            v["U_eff"] = U                                   # the wind the rotor works in (step 09)
+            v["U_eff"] = U                                   # the wind the rotor works in (level 09)
         v.update(section_state(self, U, Om, self.beta, ctv))
         self.U_target = min(max(self.U_target + self.ramp / 60.0 * h, 0.0), self.U_max)
         g = self.GLIDE_M_S2 * h
@@ -1037,24 +1037,24 @@ class SupervisedTurbine:
 
 
 class BladeLoads:
-    """Build-up step 05: the blade loads of a running turbine (step 03 or 04 source), QUASI-STATIC --
+    """Level 05: the blade loads of a running turbine (level 03 or 04 source), QUASI-STATIC --
     the blade bends at once to the present load, without vibrating (that comes with the dynamics
-    of families M-Q).  Every update_s seconds of simulated time, from the inner source's wind U,
+    of modules M-Q).  Every update_s seconds of simulated time, from the inner source's wind U,
     rotor speed Omega and pitch beta:
-      loads along the span   Fn'(r) = U^2 fn(lambda, beta; r), YOUR BEM (family T bem_sections),
+      loads along the span   Fn'(r) = U^2 fn(lambda, beta; r), YOUR BEM (module T bem_sections),
                              tabulated over (lambda, beta) at start-up (homework.section_tables)
-      bending moment         M(r) = YOUR flap_moment(r, Fn', r_hub) (family J)
+      bending moment         M(r) = YOUR flap_moment(r, Fn', r_hub) (module J)
       cap strain             eps(s) = M(s) (h(s)/2) / EI(s)  (outer face of the spar cap, h the cap
                              depth, EI the published blade's flapwise stiffness; the largest along
                              the span is reported) against the design allowable Xc / (gamma_m E)
-      deflection             delta(s_k) = YOUR tip_deflection on the blade cut at s_k (family J): the
+      deflection             delta(s_k) = YOUR tip_deflection on the blade cut at s_k (module J): the
                              deflection at a station depends only on the curvature inboard of it, so
                              the truncated blade's tip deflection IS the deflection there; drawn on
                              the 3-D blades (flapwise)
-      tip-tower clearance    YOUR tip_clearance (undeflected, family J) minus the tip deflection
-      running DEL            YOUR fatigue_del (family I) of the root moment over the last 10 min
+      tip-tower clearance    YOUR tip_clearance (undeflected, module J) minus the tip deflection
+      running DEL            YOUR fatigue_del (module I) of the root moment over the last 10 min
                              (m = 10, 1-Hz equivalent: n_eq = window length in s), every 10 s
-    The blade's natural frequencies (YOUR blade_modes, family N) are reported in the notes.
+    The blade's natural frequencies (YOUR blade_modes, module N) are reported in the notes.
     For the blade-bending inset (blade 1 drawn pointing straight down, seen from the side), also
     the profiles along the span (beam statics of the same loads; Gere & Goodno, Mechanics of
     Materials, ch. 4-5):
@@ -1091,7 +1091,7 @@ class BladeLoads:
         # your BEM's loads of every section, as (lambda, beta) tables
         self.grid = (np.asarray(bem["lambda"], float), np.asarray(bem["pitch_deg"], float))
         self.fn_all = np.asarray(bem["fn_all"], float)                 # (n_lambda, n_pitch, n_sections)
-        # the other tables of every section, when the BEM run kept them (step 09b's IPC inset)
+        # the other tables of every section, when the BEM run kept them (level 09b's IPC inset)
         self.tab_all = {q: np.asarray(bem[q + "_all"], float) for q in ("ft", "a", "ap", "phi", "alpha")
                         if q + "_all" in bem}
         self.r_all, self.r_hub = list(map(float, bem["r_all_m"])), float(bem["r_hub_m"])
@@ -1244,9 +1244,9 @@ class BladeLoads:
 
 
 class SupportLoads:
-    """Build-up step 06: the drivetrain and tower loads of a running turbine (any source with the
+    """Level 06: the drivetrain and tower loads of a running turbine (any source with the
     rotor's wind U, speed, aerodynamic torque Q_aero and thrust T), QUASI-STATIC: the tower bends
-    at once to the present load, without swaying (the dynamics of families M-Q come in step 07).
+    at once to the present load, without swaying (the dynamics of modules M-Q come in level 07).
     Every update_s seconds of simulated time:
       mean aerodynamic tilt and yaw moments  M_tilt, M_yaw (N m): the published turbine's per-bin
                              values (K hub_moment case; they come from simulations in SHEARED wind,
@@ -1333,7 +1333,7 @@ class SupportLoads:
         self.loads, self.n = None, 0
 
     def reset_loads(self):
-        """Forget the loads (and step 05's below, if any), as after a change of the starting wind."""
+        """Forget the loads (and level 05's below, if any), as after a change of the starting wind."""
         if hasattr(self.inner, "reset_loads"):
             self.inner.reset_loads()
         self.loads, self.n = None, 0

@@ -1,12 +1,12 @@
 """
-windviz.simulate -- fly YOUR controller (family H) in the course's turbine, as the design tool page
+windviz.simulate -- fly YOUR controller (module H) in the course's turbine, as the design tool page
 and Gradescope do: the course's plant (windviz.course.plant, a rigid rotor on its coefficient table
 with pitch actuators, generator and brake) calls your controller_step every 0.05 s with the
 measurements and applies your commands.
 
 check(): every simulation case of a version, scored as the grader scores it (safety gates, then
 energy against the reference controller's in the same wind; windviz.course.simulation.score); the
-family passes when every case earns full marks.
+module passes when every case earns full marks.
 run(): one run with the history (time, wind, rotor speed, pitch, power, supervisor mode, brake) for
 the dashboard view.
 Packages: numpy (through windviz.course).

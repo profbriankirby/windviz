@@ -1,11 +1,11 @@
 """
-08_active_tower_damping.py -- build-up step 08 of the live turbine view: ACTIVE TOWER DAMPING.
-YOUR family-R dampers act on the vibrating turbine of step 07b: a fore-aft damper that pitches the
+08_active_tower_damping.py -- level 08 of the live turbine view: ACTIVE TOWER DAMPING.
+YOUR family-R dampers act on the vibrating turbine of level 07b: a fore-aft damper that pitches the
 blades with the tower-top velocity, a side-side damper that adds generator torque with it, and a
 notch that keeps the tower's rocking out of the rotor speed your controller sees.  An undamped twin
 of the whole turbine runs beside it in the same wind and is drawn in gray.
 
-Purpose: the ninth layer of the live simulator (windviz.live).  Step 07b showed the tower swaying,
+Purpose: the ninth layer of the live simulator (windviz.live).  Level 07b showed the tower swaying,
 the side-side mode with almost no damping.  Now switch the dampers on and off, change their
 targets, and see what they buy (damping of the tower modes) and what they cost (pitch travel,
 torque and power ripple), and where they do and do not pay.  Two opening scenes (SCENE below):
@@ -31,11 +31,11 @@ torque and power ripple), and where they do and do not pay.  Two opening scenes 
            and make this case worse.  The cure is the loop itself: slide w_n back (the published
            0.2 rad/s; Jonkman 2007, ROSCO: keep the pitch loop well below the tower frequency).
 
-Method (Bossanyi, Wind Energy 6, 2003; course family R; full statement in
+Method (Bossanyi, Wind Energy 6, 2003; course module R; full statement in
 windviz.live.damping):
   coupling           both rotors work in the wind relative to the tower top, U - phi_hub v_fa
-                     (family R's plant): the fore-aft aerodynamic damping comes out of the thrust
-  measurement        tower-top accelerations from your tower_rhs with the modal state of step 07b
+                     (module R's plant): the fore-aft aerodynamic damping comes out of the thrust
+  measurement        tower-top accelerations from your tower_rhs with the modal state of level 07b
   fore-aft damper    your fa_damper_step: leaky integrator v' = a - omega_c v, then
                      dbeta = G_fa(beta) v above rated, added to your controller's pitch demand
   side-side damper   your ss_damper_step: dQ = G_ss v (limited) while generating, added to your
@@ -50,12 +50,12 @@ windviz.live.damping):
                      by the side-side shape from your eb_element and assemble (M) into one force on
                      the side-side mode; one sea for both turbines (windviz.live.waves)
 Inputs: the parameters below; on the page, four new sliders (fore-aft target %, side-side target %,
-notch 1/0, the pitch loop's w_n for both turbines) besides step 07b's; offshore also the sea's Hs
-and Tp.  PACKAGE: the folder holding your windpower package; family R with
-the families before it unlocks this step, else the view falls back to an earlier step and says why.
+notch 1/0, the pitch loop's w_n for both turbines) besides level 07b's; offshore also the sea's Hs
+and Tp.  PACKAGE: the folder holding your windpower package; module R with
+the modules before it unlocks this level, else the view falls back to an earlier level and says why.
 Outputs: a short summary printed below, then the page at http://127.0.0.1:<port>/; Ctrl+C stops.
 Data sources: the published turbines' tower, foundation and blade data; damper settings, the tower
-block and the modal masses from the public visible cases of families O-R (windviz.cases); turbine
+block and the modal masses from the public visible cases of modules O-R (windviz.cases); turbine
 sheet and tables from your package.
 Units: m, m/s, deg, MN m, %.  Packages: windviz (numpy).
 """
@@ -90,19 +90,19 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 import math                                   # noqa: E402
 import statistics                             # noqa: E402
 
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 from windviz.live import damping, dynamics    # noqa: E402
 
-print("Step 08: active tower damping -- your fore-aft and side-side dampers and notch (family R), beside an undamped twin.")
+print("Level 08: active tower damping -- your fore-aft and side-side dampers and notch (module R), beside an undamped twin.")
 WAVES = SCENE == "waves"
 if WAVES and TURBINE != "IEA15MW":
     print("Scene 'waves': the %s stands on land; using the offshore IEA 15-MW (monopile in 30 m of water)." % TURBINE)
@@ -140,9 +140,9 @@ elif sheet is not None and SCENE == "pitch":
           % (sheet["pitch_control"]["wn_rad_s"], PITCH_WN, 2 * math.pi * sheet["tower"]["fore_aft"]["f_Hz"]))
 
 # ---------------------------------------------------------------------------
-# 2. The vibrating turbine (steps 04-07b), its dampers and its twin
+# 2. The vibrating turbine (levels 04-07b), its dampers and its twin
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, step=8,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, level=8,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."), sheet_changes=changes)
 for n in notes + more:
     print("Note:", n)
@@ -150,7 +150,7 @@ sc["notes"] = sc["notes"] + notes + more
 
 td = live.layer(src, damping.TowerDamping)
 dyn = live.layer(src, dynamics.TurbineDynamics)
-turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (step 04)
+turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (level 04)
 imb = 0.0
 if td is not None:
     D, tw = dyn.dyn, td.tower
@@ -160,7 +160,7 @@ if td is not None:
     if SCENE == "pitch":                                      # your dampers assume a slow pitch loop
         ZETA_ADD_FA_PCT = ZETA_ADD_SS_PCT = 0.0
         NOTCH = 0
-    print("Lever arms (turbine sheet, as in family R): phi_hub = %.3f, phi_roll = %.4f rad/m." % (dyn.phi_hub, dyn.phi_roll))
+    print("Lever arms (turbine sheet, as in module R): phi_hub = %.3f, phi_roll = %.4f rad/m." % (dyn.phi_hub, dyn.phi_roll))
     print("Your thrust_slope along the rated line: dT/dbeta from %.2f to %.2f MN/rad (%.0f to %.0f m/s)."
           % (td.dd["slopes"][0] / 1e6, td.dd["slopes"][-1] / 1e6, td.dd["U_line"][0], td.dd["U_line"][-1]))
     for key, val in (("zfa", ZETA_ADD_FA_PCT), ("zss", ZETA_ADD_SS_PCT), ("notch", NOTCH)):
@@ -198,7 +198,7 @@ if td is not None:
               % (WAVE_HS_M, WAVE_TP_S, td.sea.D, td.sea.depth, td.sea.phi_wl, td.sea.force_std() / 1e3,
                  1.0 / float(dyn.dyn["f_ss_Hz"])))
     elif WAVES:
-        print("Note: no waves -- the monopile's shape needs your eb_element and assemble (family M).")
+        print("Note: no waves -- the monopile's shape needs your eb_element and assemble (module M).")
     # two minutes of both turbines, to report what the dampers do here
     src.reset_dyn()
     rows = [src.step()["values"] for _ in range(int(120.0 / src.dt_s))][int(30.0 / src.dt_s):]
@@ -238,4 +238,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 09, individual pitch and yaw (your families S and U).")
+print("Stopped.  Next: level 09, individual pitch and yaw (your modules S and U).")

@@ -1,31 +1,31 @@
 """
-02_steady_operating_point.py -- build-up step 02 of the live turbine view: the turbine at its steady
-operating point for a wind speed you set, flown by YOUR control schedule (family C) and, with
-family T, YOUR performance tables for the thrust.
+02_steady_operating_point.py -- level 02 of the live turbine view: the turbine at its steady
+operating point for a wind speed you set, flown by YOUR control schedule (module C) and, with
+module T, YOUR performance tables for the thrust.
 
-Purpose: the second layer of the live simulator (windviz.live).  Step 01's constant rotor speed is
+Purpose: the second layer of the live simulator (windviz.live).  Level 01's constant rotor speed is
 replaced by a SOURCE that looks up the ideal steady operating point at the wind speed on the slider:
 the rotor speed, blade pitch, power and control region your operating_points returns.  Nothing is
-dynamic yet (no inertia, no turbulence: step 03): when you move the wind slider the turbine jumps to
+dynamic yet (no inertia, no turbulence: level 03): when you move the wind slider the turbine jumps to
 its new steady point.  A wind ramp moves the wind slowly through cut-in, rated and cut-out, so you
 can watch the regions change: parked, the minimum rotor speed, the optimal tip-speed ratio, the
 rated speed, then pitching to shed power, then parked again with the blades feathered.
 
-Method (the steady operating point; course family C, Burton et al. 2011, Wind Energy Handbook,
+Method (the steady operating point; course module C, Burton et al. 2011, Wind Energy Handbook,
 Ch. 8; Jonkman et al. 2009, Sec. 7):
   tip-speed ratio      lambda = Omega R / U
   power                P = eta 1/2 rho pi R^2 U^3 C_P(lambda, beta)
   region 2 (below rated):  the pitch and lambda that maximize C_P, with Omega held between the
                            minimum and rated rotor speeds
   region 3 (above rated):  Omega at rated, the pitch (toward feather) that holds P at rated
-  thrust (family T)    T = 1/2 rho pi R^2 U^2 C_T(lambda, beta), C_T from your performance tables
+  thrust (module T)    T = 1/2 rho pi R^2 U^2 C_T(lambda, beta), C_T from your performance tables
 Your operating_points is called once at start-up on wind speeds 0 to 30 m/s (0.2 m/s steps, plus
 both sides of cut-in and cut-out) and interpolated while the view runs; your performance_tables
 once on a grid of lambda 1-24 and pitch -2 to 32 deg.  Both run on the published turbine's data
 that ships in your windpower package, so a C (or T) that passed on one turbine runs on either.
 
 Inputs: the parameters below.  PACKAGE: the folder holding your windpower package.  Without it, or
-if family C does not pass, the view falls back to step 01's constant speed and says why.
+if module C does not pass, the view falls back to level 01's constant speed and says why.
 Outputs: a page at http://127.0.0.1:<port>/ (opens in your browser); stop with Ctrl+C.
 Data sources: turbine data and tables in your windpower package; published values for comparison:
   NREL 5-MW rated wind 11.4 m/s, peak C_P 0.482 at lambda 7.55 (Jonkman et al. 2009,
@@ -52,17 +52,17 @@ PUBLISHED = {           # rated wind speed (m/s), peak C_P, lambda at the peak (
 }
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 import numpy as np                            # noqa: E402
 
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 02: the steady operating point at a wind speed you set, from your control schedule (C).")
+print("Level 02: the steady operating point at a wind speed you set, from your control schedule (C).")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
@@ -71,7 +71,7 @@ print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "n
 # ---------------------------------------------------------------------------
 # 2. Run your functions once: the schedule (C) and, with T, the thrust coefficient
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0, yaw_deg=NACELLE_DEG, step=2,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0, yaw_deg=NACELLE_DEG, level=2,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
@@ -101,7 +101,7 @@ if isinstance(src, live.sources.SteadyOperation):
               % (th[j] / 1e3, U[j], src.point(U[j])["Ct"]))
     print("Showing: %s.  Move the wind slider, or set a wind ramp to sweep through the regions." % label)
 else:
-    print("Showing: %s (family C is needed for the operating point)." % label)
+    print("Showing: %s (module C is needed for the operating point)." % label)
 
 # ---------------------------------------------------------------------------
 # 3. Serve the live view
@@ -111,4 +111,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 03 flies the rotor in turbulent wind with your torque law (family E).")
+print("Stopped.  Next: level 03 flies the rotor in turbulent wind with your torque law (module E).")

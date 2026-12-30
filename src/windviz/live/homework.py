@@ -8,45 +8,45 @@ general (the hidden cases change the turbine), so a C or T function that passed 
 run here on either published turbine.
 
 Functions (each returns (result, None) or (None, why); none of them raises):
-  steady_schedule(pkg, turbine, U)    family C, operating_points(U_m_s, turbine): the IDEAL steady
+  steady_schedule(pkg, turbine, U)    module C, operating_points(U_m_s, turbine): the IDEAL steady
                                       operating point at each wind speed U (m/s) -- pitch (deg),
                                       rotor speed (rad/s), electrical power (W), region, brake,
                                       Cp -- plus the turbine dict it was given (R_m, rho, ...)
-  ct_table(pkg, turbine, lam, pitch)  family T, performance_tables(rotor, lambda_, pitch_deg,
+  ct_table(pkg, turbine, lam, pitch)  module T, performance_tables(rotor, lambda_, pitch_deg,
                                       U_ref_m_s): your C_P and C_T on a grid of tip-speed ratio
                                       lambda = Omega R / U and pitch (deg)
   given_cp_table(pkg, turbine)        the performance table that ships with the package
                                       (windpower/data/tables/<turbine>.json: given data, the table
-                                      family C's operating_points reads): Cp, and CQ, CT
+                                      module C's operating_points reads): Cp, and CQ, CT
   turbine_sheet(pkg, turbine)         the package's turbine data sheet (windpower/data/turbines):
                                       inertia, torque-law constants, generator efficiency, ...
-  torque_stepper(pkg, sheet)          family E, torque_step(state, Omega_meas_rad_s, pitch_deg,
+  torque_stepper(pkg, sheet)          module E, torque_step(state, Omega_meas_rad_s, pitch_deg,
                                       dt_s, params): your sampled torque controller, checked on a
                                       short speed ramp; returned with the sheet's torque-law params
-  generator_curve(pkg, params, Om)    family E, generator_torque: your static torque law at pitch 0
+  generator_curve(pkg, params, Om)    module E, generator_torque: your static torque law at pitch 0
                                       on rotor speeds Om (rad/s), for the torque-speed chart
   turbulence_bank(turbine)            rotor-averaged and hub-point (nacelle) turbulent winds from the
                                       public visible cases of the capstone (control H), normalized
-  section_tables(pkg, turbine, frac)  family T, bem_sections(rotor, U_m_s, Omega_rad_s, pitch_deg): YOUR
+  section_tables(pkg, turbine, frac)  module T, bem_sections(rotor, U_m_s, Omega_rad_s, pitch_deg): YOUR
                                       BEM at the blade section nearest frac R, tabulated over tip-speed
                                       ratio and pitch, for the page's section inset
   blade_structure(turbine)            the published blade's structure from the public visible cases of
-                                      families J and N: EI(s), cap depth h and modulus E, m(r), the
+                                      modules J and N: EI(s), cap depth h and modulus E, m(r), the
                                       blade-and-tower geometry, cap strengths and safety factors
-  blade_functions(pkg, struct)        families I, J, N: your flap_moment, tip_deflection,
+  blade_functions(pkg, struct)        modules I, J, N: your flap_moment, tip_deflection,
                                       tip_clearance, fatigue_del and blade_modes, checked once
   support_structure(turbine)          the published drivetrain and tower (public K, L, M cases)
-  support_functions(pkg, struct)      families K, L, M for step 06 (see its docstring)
-  campbell(pkg, turbine, parts)       families O and P for step 07: the Campbell diagram -- your
+  support_functions(pkg, struct)      modules K, L, M for level 06 (see its docstring)
+  campbell(pkg, turbine, parts)       modules O and P for level 07: the Campbell diagram -- your
                                       support_modes and soft_stiff_window (tower lines, window),
                                       blade_campbell over a sweep of rotor speeds (flap and edge
                                       lines), coleman at each speed (whirl seen from the nacelle),
                                       nP_crossings of every line with the rotor orders
-  yaw_data(pkg, turbine)              family U for step 09: your fit_cos_exponent on the visible
+  yaw_data(pkg, turbine)              module U for level 09: your fit_cos_exponent on the visible
                                       yawed-BEM tables (p, q), industrial_step, pi_step and
                                       yaw_metrics checked once, the visible controller settings and
                                       the nacelle wind-direction history
-  controller(pkg, sheet, table)       family H, controller_params(sheet, table) and
+  controller(pkg, sheet, table)       module H, controller_params(sheet, table) and
                                       controller_step(state, meas, params): your whole controller
                                       (your E, F and G inside), checked on a few steps at rest
 Units: SI, angles in deg, rotor speed in rad/s.  Packages: numpy.
@@ -89,14 +89,14 @@ def _module(pkg, letter):
 
 
 def steady_schedule(pkg, turbine, U):
-    """Your operating_points (family C) at the wind speeds U (m/s) for a published turbine."""
+    """Your operating_points (module C) at the wind speeds U (m/s) for a published turbine."""
     from windviz import grading
     try:
         if turbine not in TURBINES:
             return None, "the steady operating point needs a published turbine's data (rated power, speed limits)"
         case = _case("C", "operating_points", "turbine", turbine)
         if case is None:
-            return None, "no visible case of family C uses the %s" % turbine
+            return None, "no visible case of module C uses the %s" % turbine
         mod = _module(pkg, "C")
         if mod is None:
             return None, "no %s in your windpower folder" % "operating_point.py"
@@ -115,13 +115,13 @@ def steady_schedule(pkg, turbine, U):
 
 
 def ct_table(pkg, turbine, lam, pitch):
-    """Your performance_tables (family T) on the grid lam x pitch for a published turbine's rotor:
+    """Your performance_tables (module T) on the grid lam x pitch for a published turbine's rotor:
     {"lambda", "pitch_deg", "Cp", "CT"} with Cp, CT of shape (len(lam), len(pitch))."""
     from windviz import grading
     try:
         case = _case("T", "performance_tables", "rotor", turbine)
         if case is None:
-            return None, "no visible case of family T uses the %s rotor" % turbine
+            return None, "no visible case of module T uses the %s rotor" % turbine
         mod = _module(pkg, "T")
         if mod is None:
             return None, "no tables.py in your windpower folder"
@@ -169,7 +169,7 @@ def bilinear(tab, key, lam, pitch):
 def turbine_sheet(pkg, turbine, changes=None):
     """The package's turbine data sheet for `turbine` (given data), or None.  changes: None, or
     {"section.key": value} to replace given values before anything uses them -- a what-if on
-    the DATA your functions read (build-up step 08's resonance scenes: a faster pitch loop, a
+    the DATA your functions read (level 08's resonance scenes: a faster pitch loop, a
     higher rated rotor speed); your functions themselves are untouched.  An unknown section or
     key raises KeyError, so a typo cannot silently change nothing."""
     try:
@@ -208,7 +208,7 @@ def torque_stepper(pkg, sheet):
 
 
 def generator_curve(pkg, params, Om):
-    """Your generator_torque (family E) at pitch 0 on rotor speeds Om (rad/s): (Q_gen_Nm, region)."""
+    """Your generator_torque (module E) at pitch 0 on rotor speeds Om (rad/s): (Q_gen_Nm, region)."""
     try:
         mod = _module(pkg, "E")
         out = mod.generator_torque([float(x) for x in Om], [0.0] * len(Om), params)
@@ -253,7 +253,7 @@ def turbulence_bank(turbine):
             if found:
                 break
         if not found:
-            return None, "no turbulent winds among the visible cases (family H): the wind is steady"
+            return None, "no turbulent winds among the visible cases (module H): the wind is steady"
         means, fs, fns, dt = [], [], [], None
 
         def loop(f, N):
@@ -306,7 +306,7 @@ def controller(pkg, sheet, table):
 
 
 def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.0):
-    """Your BEM (family T, bem_sections) at the blade section nearest frac R, tabulated for the live
+    """Your BEM (module T, bem_sections) at the blade section nearest frac R, tabulated for the live
     view's section inset: bem_sections is run once per (lambda, beta) on the grid, at U_ref with
     Omega = lambda U_ref / R, and the section's values are kept.  The flow angles and inductions
     depend on lambda and beta only (Reynolds-number effects neglected), and the loads scale with
@@ -320,7 +320,7 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
     try:
         case = _case("T", "bem_sections", "rotor", turbine)
         if case is None:
-            return None, "no visible case of family T runs bem_sections on the %s rotor" % turbine
+            return None, "no visible case of module T runs bem_sections on the %s rotor" % turbine
         mod = _module(pkg, "T")
         if mod is None or not callable(getattr(mod, "bem_sections", None)):
             return None, "no bem_sections in your windpower folder"
@@ -333,7 +333,7 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
         pitch = np.arange(-2.0, 31.01, 3.0) if pitch is None else np.asarray(pitch, float)
         keys = ("a", "ap", "phi_deg", "alpha_deg", "cl", "cd", "Fn_N_m", "Ft_N_m")
         out = {q: np.zeros((lam.size, pitch.size)) for q in keys}
-        # every section (steps 05 and 09b): the same runs, kept for each section instead of only the inset's
+        # every section (levels 05 and 09b): the same runs, kept for each section instead of only the inset's
         alls = {q: np.zeros((lam.size, pitch.size, r.size)) for q in ("Fn_N_m", "Ft_N_m", "a", "ap", "phi_deg", "alpha_deg")}
         base = grading.resolve_inputs(dict(case["inputs"]), mod)     # the rotor (with its polars) read once
         for i, L in enumerate(lam):
@@ -349,9 +349,9 @@ def section_tables(pkg, turbine, frac=2.0 / 3.0, lam=None, pitch=None, U_ref=10.
         return {"r_m": float(r[k]), "lambda": lam, "pitch_deg": pitch, "a": out["a"], "ap": out["ap"],
                 "phi_deg": out["phi_deg"], "alpha_deg": out["alpha_deg"], "cl": out["cl"], "cd": out["cd"],
                 "fn": out["Fn_N_m"] / U_ref ** 2, "ft": out["Ft_N_m"] / U_ref ** 2,
-                # every section (step 05): r (m), r_hub (m), Fn'/U_ref^2 of shape (lambda, pitch, section)
+                # every section (level 05): r (m), r_hub (m), Fn'/U_ref^2 of shape (lambda, pitch, section)
                 "r_all_m": r.tolist(), "r_hub_m": float(bl.get("r_hub", r[0])), "fn_all": alls["Fn_N_m"] / U_ref ** 2,
-                # every section's Ft'/U_ref^2 (N/m per (m/s)^2), inductions and flow angles (deg), step 09b
+                # every section's Ft'/U_ref^2 (N/m per (m/s)^2), inductions and flow angles (deg), level 09b
                 "ft_all": alls["Ft_N_m"] / U_ref ** 2, "a_all": alls["a"], "ap_all": alls["ap"],
                 "phi_all": alls["phi_deg"], "alpha_all": alls["alpha_deg"]}, None
     except Exception as e:
@@ -370,7 +370,7 @@ def _case_inputs(letter, function, name_has):
 
 
 def blade_structure(turbine):
-    """The published blade's structure for step 05, from the PUBLIC visible cases (no answers):
+    """The published blade's structure for level 05, from the PUBLIC visible cases (no answers):
       J tip_deflection   s (m from the root), EI (N m^2)
       J stiffness_factor h (cap depth, m) at the same stations, E of the cap material (Pa)
       J cap_thickness    cap strengths Xc, Xt (Pa), partial factor gamma_m, S-N slope m
@@ -405,7 +405,7 @@ def blade_structure(turbine):
 
 
 def blade_functions(pkg, struct):
-    """Your functions for step 05, each checked once on the published blade:
+    """Your functions for level 05, each checked once on the published blade:
       J flap_moment(r_m, Fn_N_m, r_hub_m) -> M_Nm      J tip_deflection(s_m, EI_Nm2, M_Nm) -> delta_m
       J tip_clearance(**geometry) -> clearance_m       I fatigue_del(histories, repeats, m, n_eq) -> DEL
       N blade_modes(r_m, m_kg_m, EI_flap_Nm2, EI_edge_Nm2, n_modes) -> f_flap_Hz, f_edge_Hz
@@ -428,10 +428,10 @@ def blade_functions(pkg, struct):
 
 
 # ---------------------------------------------------------------------------------------------
-# Build-up step 06: the drivetrain and the tower (families K, L, M)
+# Level 06: the drivetrain and the tower (modules K, L, M)
 # ---------------------------------------------------------------------------------------------
 def support_structure(turbine):
-    """The published drivetrain and tower for step 06, from the PUBLIC visible cases (no answers):
+    """The published drivetrain and tower for level 06, from the PUBLIC visible cases (no answers):
       K shaft_stresses   main-shaft outer diameter d (m) and hollow ratio k
       K shaft_check      yield strength S_y (Pa) and material factor gamma_m (the allowable S_y/gamma_m)
       K hub_moment       rotor weight W (N), rotor center to front bearing L1 (m), the mean
@@ -462,7 +462,7 @@ def support_structure(turbine):
 
 
 def support_functions(pkg, struct):
-    """Your functions for step 06, the fixed parts run once on the published turbine:
+    """Your functions for level 06, the fixed parts run once on the published turbine:
       K hub_moment, shaft_stresses       live (every update)
       K gear_stages                      once: overall ratio G and the number of stages
       L tower_top_moments                live
@@ -535,7 +535,7 @@ def _case_named(letter, function, *parts):
 
 
 def campbell(pkg, turbine, parts=("tower", "blades")):
-    """Step 07: the Campbell diagram of a published turbine from YOUR O and P functions, run once.
+    """Level 07: the Campbell diagram of a published turbine from YOUR O and P functions, run once.
 
     A Campbell diagram plots each natural frequency against the rotor speed n (rpm) together with the
     rotor orders hP, the lines f = h n / 60 (Hz) at which the turning rotor can excite a structure:
@@ -543,12 +543,12 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
     through sheared wind.  A crossing of a frequency line with an hP line inside the operating speed
     range is a resonance the controller must pass quickly or avoid.
 
-      tower  (family O)  support_modes on the published support structure WITH its foundation
+      tower  (module O)  support_modes on the published support structure WITH its foundation
                          springs (the "on its footing / monopile" case; clamped if none): the first
                          fore-aft and side-side frequencies (Hz), constant in n.  soft_stiff_window
                          with f1 = your fore-aft frequency: the 1P and NP bands, the regime
                          ("soft-stiff" ...) and the clearance to the nearer band.
-      blades (family P)  blade_campbell on the published blade over 0..1.15 n_max: the first two
+      blades (module P)  blade_campbell on the published blade over 0..1.15 n_max: the first two
                          flap and the first edge frequencies, stiffened by the centrifugal tension
                          (f^2 = f0^2 + S Omega^2, Southwell) and the edge one softened by spin.
                          coleman at each speed: the five frequencies of the rotor on its tilting and
@@ -579,7 +579,7 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
             O = _module(pkg, "O")
             sm = _case_named("O", "support_modes", who, "on its") or _case_named("O", "support_modes", who)
             if O is None or not callable(getattr(O, "support_modes", None)) or sm is None:
-                out["notes"].append("no support_modes (family O): no tower lines")
+                out["notes"].append("no support_modes (module O): no tower lines")
             else:
                 r = O.support_modes(**sm)
                 fa, ss = float(np.ravel(r["f_fore_aft_Hz"])[0]), float(np.ravel(r["f_side_side_Hz"])[0])
@@ -594,13 +594,13 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
                                      "regime": str(w["regime"]), "clearance": float(np.ravel(w["clearance"])[0]),
                                      "ok": bool(np.ravel(w["ok"])[0]), "margin": float(ssw["margin"])}
                 else:
-                    out["notes"].append("no soft_stiff_window (family O): no window verdict")
+                    out["notes"].append("no soft_stiff_window (module O): no window verdict")
         # ---- blades (P) ----
         if "blades" in parts:
             P = _module(pkg, "P")
             bc = _case_named("P", "blade_campbell", who, "speed range")
             if P is None or not callable(getattr(P, "blade_campbell", None)) or bc is None:
-                out["notes"].append("no blade_campbell (family P): no blade lines")
+                out["notes"].append("no blade_campbell (module P): no blade lines")
             else:
                 r = P.blade_campbell(**dict(bc, rpm=rpm.tolist(), n_modes=2))
                 ff, fe = np.asarray(r["f_flap_Hz"], float), np.asarray(r["f_edge_Hz"], float)
@@ -618,7 +618,7 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
                         wh.append(sorted(float(x) for x in np.ravel(res["f_Hz"])))
                     out["whirl"] = wh
                 else:
-                    out["notes"].append("no coleman (family P): no whirl lines")
+                    out["notes"].append("no coleman (module P): no whirl lines")
                 if callable(getattr(P, "nP_crossings", None)):
                     F = np.array([c["f"] for c in out["curves"]]).T              # rpm x curves
                     x = P.nP_crossings(rpm=rpm.tolist(), f_Hz=F.tolist(), harmonics=out["harmonics"],
@@ -626,7 +626,7 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
                     out["crossings"] = [{"rpm": float(a), "curve": int(c), "harmonic": int(h)}
                                         for a, c, h in zip(np.ravel(x["rpm"]), np.ravel(x["curve"]), np.ravel(x["harmonic"]))]
                 else:
-                    out["notes"].append("no nP_crossings (family P): crossings not marked")
+                    out["notes"].append("no nP_crossings (module P): crossings not marked")
         if not out["curves"]:
             return None, "; ".join(out["notes"]) or "nothing to draw"
         return out, None
@@ -636,9 +636,9 @@ def campbell(pkg, turbine, parts=("tower", "blades")):
 
 
 def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
-    """Step 07b: what the vibrating turbine needs, from YOUR functions and the public visible cases.
+    """Level 07b: what the vibrating turbine needs, from YOUR functions and the public visible cases.
 
-      family Q    newmark_modal (the time integration, every step), aero_damping (the fore-aft
+      module Q    newmark_modal (the time integration, every step), aero_damping (the fore-aft
                   mode's aerodynamic damping), pitch_imbalance (the 1P thrust of a mis-pitched
                   blade), imbalance_response (the predicted 1P side-side amplitude of a mass
                   imbalance), dynamic_amplification (the running DAF of the tower-base moment)
@@ -658,7 +658,7 @@ def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
                   rising linearly from 0 at the axis to mu_E at R/2, constant to the tip, so the
                   missing ice of the clean blade is a first moment S_ice = mu_E R^2 (1/12 + 3/8).
       lever arms  how the rotor's loads drive the tower modes, from the turbine sheet's tower block
-                  in R's visible tower_rhs case (the same numbers family R uses):
+                  in R's visible tower_rhs case (the same numbers module R uses):
                       F_fa = phi_hub T          (phi_hub: the fore-aft mode shape at the hub, 1 at the
                                                  tower top)
                       F_ss = phi_roll (-Q_gen)  (phi_roll, rad/m: the top's roll per m of side-side
@@ -672,7 +672,7 @@ def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
         Q = _module(pkg, "Q")
         need = ("newmark_modal", "aero_damping", "pitch_imbalance", "imbalance_response", "dynamic_amplification")
         if Q is None or any(not callable(getattr(Q, f, None)) for f in need):
-            return None, "no %s (family Q) in your windpower folder" % ", ".join(need)
+            return None, "no %s (module Q) in your windpower folder" % ", ".join(need)
         ad = _case_named("Q", "aero_damping", who)
         ir = _case_named("Q", "imbalance_response", who)
         cm = _case_named("P", "coleman", who, "tower top")
@@ -705,7 +705,7 @@ def dynamics_data(pkg, turbine, cb, blade_m, blade_r_m, chord_m, R_m):
 
 
 def damping_data(pkg, turbine):
-    """Step 08: what active tower damping needs, from YOUR family-R functions and R's public visible
+    """Level 08: what active tower damping needs, from YOUR family-R functions and R's public visible
     cases of this turbine (no course solution: your functions do the physics).
 
       your functions  thrust_slope (dT/dbeta along the rated-power line, run once here on the visible
@@ -725,7 +725,7 @@ def damping_data(pkg, turbine):
         R = _module(pkg, "R")
         need = ("tower_rhs", "thrust_slope", "damper_gains", "notch_step", "fa_damper_step", "ss_damper_step")
         if R is None or any(not callable(getattr(R, f, None)) for f in need):
-            return None, "no %s (family R) in your windpower folder" % ", ".join(need)
+            return None, "no %s (module R) in your windpower folder" % ", ".join(need)
         from windviz import cases
         ver = None
         for v in cases.families()["R"]["versions"]:
@@ -751,11 +751,11 @@ def damping_data(pkg, turbine):
                 "limit_Nm": float(ss["limit_Nm"]), "corner_ss": float(ss["corner_rad_s"]),
                 "omega_notch": float(got["notch_filter"]["omega_n_rad_s"])}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
-        return None, "your family-R functions failed (%s: %s)" % (type(e).__name__, e)
+        return None, "your module-R functions failed (%s: %s)" % (type(e).__name__, e)
 
 
 def wave_shape(pkg, turbine):
-    """Step 08's wave preset: the side-side shape phi(z) of an OFFSHORE turbine's monopile and tower
+    """Level 08's wave preset: the side-side shape phi(z) of an OFFSHORE turbine's monopile and tower
     from YOUR family-M elements (eb_element, assemble), on the published support structure of the
     family-O visible case "on its" foundation (mudline below the sea, foundation springs).
 
@@ -776,7 +776,7 @@ def wave_shape(pkg, turbine):
             return None, "the %s stands on land: no waves" % who
         M = _module(pkg, "M")
         if M is None or not all(callable(getattr(M, f, None)) for f in ("eb_element", "assemble")):
-            return None, "no eb_element and assemble (family M) in your windpower folder"
+            return None, "no eb_element and assemble (module M) in your windpower folder"
         D_all, t_all = np.asarray(o["D_m"], float), np.asarray(o["t_m"], float)
         E, rho, out = float(o["E_Pa"]), float(o["rho_kg_m3"]), float(o["outfitting"])
         # the published stations come in pairs at piece boundaries: one element per positive length
@@ -811,7 +811,7 @@ def wave_shape(pkg, turbine):
 
 
 def yaw_data(pkg, turbine):
-    """Step 09: what yaw control needs, from YOUR family-U functions and U's public visible cases of
+    """Level 09: what yaw control needs, from YOUR family-U functions and U's public visible cases of
     this turbine (no course solution: your functions do the physics).
 
       your functions  fit_cos_exponent (run here on the visible yawed-BEM tables: p for the power,
@@ -828,7 +828,7 @@ def yaw_data(pkg, turbine):
         U = _module(pkg, "U")
         need = ("fit_cos_exponent", "industrial_step", "pi_step", "yaw_metrics")
         if U is None or any(not callable(getattr(U, f, None)) for f in need):
-            return None, "no %s (family U) in your windpower folder" % ", ".join(need)
+            return None, "no %s (module U) in your windpower folder" % ", ".join(need)
         from windviz import cases
         got = None
         for v in cases.families()["U"]["versions"]:
@@ -863,14 +863,14 @@ def yaw_data(pkg, turbine):
                 "direction": [float(x) for x in ind["theta_deg"]], "industrial_step": U.industrial_step,
                 "pi_step": U.pi_step, "yaw_metrics": U.yaw_metrics}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
-        return None, "your family-U functions failed (%s: %s)" % (type(e).__name__, e)
+        return None, "your module-U functions failed (%s: %s)" % (type(e).__name__, e)
 
 
 # ---------------------------------------------------------------------------------------------
-# Build-up step 09b: individual pitch control (family S)
+# Level 09b: individual pitch control (module S)
 # ---------------------------------------------------------------------------------------------
 def ipc_data(pkg, turbine):
-    """Step 09b: what individual pitch control needs, from YOUR family-S functions and S's public
+    """Level 09b: what individual pitch control needs, from YOUR family-S functions and S's public
     visible cases of this turbine (no course solution: your functions do the control).
 
       your functions  coleman (tilt and yaw moments of the three blades' flap moments),
@@ -882,7 +882,7 @@ def ipc_data(pkg, turbine):
                       case), offset limit, rate limit and azimuth offset (ipc_controller case),
                       controller interval dt
       DEL count       n_eq per second of history from S's visible load_1p case (600 cycles for 120 s),
-                      so the DEL readouts compare with family S's published values
+                      so the DEL readouts compare with module S's published values
     Returns ({"coleman", "flap_sensitivity", "ipc_gains", "ipc_step", "load_1p", "bandwidth_fraction",
     "lowpass_fraction", "dbeta_max_deg", "rate_max_deg_s", "psi_off_rad", "dt_s", "m_slope",
     "n_eq_per_s"}, None)
@@ -894,7 +894,7 @@ def ipc_data(pkg, turbine):
         S = _module(pkg, "S")
         need = ("coleman", "flap_sensitivity", "ipc_gains", "ipc_step", "load_1p")
         if S is None or any(not callable(getattr(S, f, None)) for f in need):
-            return None, "no %s (family S) in your windpower folder" % ", ".join(need)
+            return None, "no %s (module S) in your windpower folder" % ", ".join(need)
         from windviz import cases
         got = None
         for v in cases.families()["S"]["versions"]:
@@ -934,4 +934,4 @@ def ipc_data(pkg, turbine):
                 "m_slope": float(l1p["m_slope"]),
                 "n_eq_per_s": float(l1p["n_eq"]) / (float(l1p["t_s"][-1]) - float(l1p["t_s"][0]) + float(ctl["dt_s"]))}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
-        return None, "your family-S functions failed (%s: %s)" % (type(e).__name__, e)
+        return None, "your module-S functions failed (%s: %s)" % (type(e).__name__, e)

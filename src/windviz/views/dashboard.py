@@ -2,7 +2,7 @@
 windviz.views.dashboard -- YOUR controller flying the turbine: a dashboard of one closed-loop run
 (still) and, with --movie, the run as a movie with the turning rotor and a live readout.
 
-Level 0 (E, F, G, H): your controller_params and controller_step (controller.py, family H, with the
+Level 0 (E, F, G, H): your controller_params and controller_step (controller.py, module H, with the
 torque law, pitch controller and supervisor of E, F and G inside it) fly the course's turbine
 (windviz.simulate: the plant of the design tool pages) through one of H's visible winds:
   --set case=gust     an extreme operating gust at the rated wind (60 s; the default)

@@ -1,20 +1,20 @@
 """
-windviz.live.steps -- the build-up steps (windviz/steps/NN_*.py): what each adds, and where it
+windviz.live.levels -- the levels (windviz/levels/NN_*.py): what each adds, and where it
 finds your windpower package.
 
-Each script in windviz/steps adds one layer to the live view.  A step is named by the number at the
-start of its file name ("05" for 05_blade_loads.py, "07b" for 07b_turbine_vibrating.py).  STEPS
-lists, for each step, its title and the live-view CAPABILITIES it brings (windviz.live.capabilities);
-the course families that unlock a step are read from those capabilities, so they are written down
+Each script in windviz/levels adds one layer to the live view.  A level is named by the number at the
+start of its file name ("05" for 05_blade_loads.py, "07b" for 07b_turbine_vibrating.py).  LEVELS
+lists, for each level, its title and the live-view CAPABILITIES it brings (windviz.live.capabilities);
+the course modules that unlock a level are read from those capabilities, so they are written down
 in one place only.
 
-Where a step finds your windpower package (package_for), in this order:
+Where a level finds your windpower package (package_for), in this order:
   1. PACKAGE at the top of the script, if you set it;
   2. the environment variable WINDPOWER_PATH (as windviz.student.find);
   3. a file local_packages.json beside the script: {"05": "C:/path/to/folder", ...}, one folder
-     per step (useful when you keep a copy of your package per stage; this file is yours, it is
+     per level (useful when you keep a copy of your package per stage; this file is yours, it is
      not part of windviz and git ignores it);
-  4. otherwise none: the step still runs and shows what needs no homework.
+  4. otherwise none: the level still runs and shows what needs no module.
 Packages: standard library.
 """
 import json
@@ -24,9 +24,9 @@ from pathlib import Path
 from windviz.live import capabilities
 
 # ---------------------------------------------------------------------------
-# 1. The steps: number -> (title, capability keys it adds)
+# 1. The levels: number -> (title, capability keys it adds)
 # ---------------------------------------------------------------------------
-STEPS = {
+LEVELS = {
     "01": ("the turbine to scale, turning", ["published_turbine", "constant_speed", "your_rotor"]),
     "02": ("the steady operating point", ["steady_point", "rotor_thrust"]),
     "03": ("your torque law in turbulence", ["torque_control"]),
@@ -47,15 +47,15 @@ STEPS = {
 # 2. Lookups
 # ---------------------------------------------------------------------------
 def number(script):
-    """The step number of a step script ("05" for .../05_blade_loads.py)."""
+    """The level number of a level script ("05" for .../05_blade_loads.py)."""
     return Path(script).stem.split("_", 1)[0]
 
 
-def families(step):
-    """The course families whose functions step `step` uses (sorted as in the course: A, B, T, C...)."""
+def families(level):
+    """The course modules whose functions level `level` uses (sorted as in the course: A, B, T, C...)."""
     table = {key: fams for key, _label, fams, _built in capabilities.CAPABILITIES}
     out = []
-    for key in STEPS[step][1]:
+    for key in LEVELS[level][1]:
         for f in table[key]:
             if f not in out:
                 out.append(f)
@@ -63,9 +63,9 @@ def families(step):
 
 
 def package_for(script, package=None):
-    """(folder or None, where it came from) for the step script `script`; see the module header.
+    """(folder or None, where it came from) for the level script `script`; see the module header.
     A folder that does not exist is still returned: windviz.live.build then says it found no
-    package there and falls back to what needs no homework."""
+    package there and falls back to what needs no module."""
     if package is not None:
         return package, "PACKAGE in the script"
     if os.environ.get("WINDPOWER_PATH"):

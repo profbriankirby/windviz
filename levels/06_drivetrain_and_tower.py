@@ -1,18 +1,18 @@
 """
-06_drivetrain_and_tower.py -- build-up step 06 of the live turbine view: the DRIVETRAIN AND TOWER
+06_drivetrain_and_tower.py -- level 06 of the live turbine view: the DRIVETRAIN AND TOWER
 loads of the running turbine, from YOUR functions -- the main-bearing moment, main-shaft stresses
-and gearbox torques (family K), the tower-top moments and the tower's buckling resistance and
-frequency (family L), and the tower's stiffness and modes from your finite elements (family M).
+and gearbox torques (module K), the tower-top moments and the tower's buckling resistance and
+frequency (module L), and the tower's stiffness and modes from your finite elements (module M).
 
-Purpose: the sixth layer of the live simulator (windviz.live).  The turbine of steps 04-05 runs as
-before (with your blade loads too if families T, I, J, N pass); on top of it, every 0.25 s of
+Purpose: the sixth layer of the live simulator (windviz.live).  The turbine of levels 04-05 runs as
+before (with your blade loads too if modules T, I, J, N pass); on top of it, every 0.25 s of
 simulated time, the loads are passed down the drivetrain and the tower.  QUASI-STATIC: the tower
 bends at once to the present load, without swaying (its vibration comes with the dynamics of
-families M-Q, step 07).  The inset's "tower" view draws the tower bent (deflection x20) with its
+modules M-Q, level 07).  The inset's "tower" view draws the tower bent (deflection x20) with its
 bending moment and buckling utilization along the height.
 
 Method (Burton et al. 2011, Wind Energy Handbook, Ch. 7; EN 1993-1-6 for shell buckling; course
-families K, L, M):
+modules K, L, M):
   mean tilt / yaw moments  the published turbine's per-bin values (from simulations in sheared
                         wind; the live rotor-averaged wind has no shear), scaled with the thrust
   front-bearing moment  your hub_moment:  M = sqrt((W L1 + M_tilt)^2 + M_yaw^2)
@@ -26,11 +26,11 @@ families K, L, M):
                         force T and moment M_fa
   frequencies           your tower_frequency (Rayleigh) and tower_modes (finite elements),
                         against the soft-stiff window between 1P and 3P
-Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; families K, L
-and M must pass, and E-H for the turbine (else the view falls back to an earlier step and says why).
+Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; modules K, L
+and M must pass, and E-H for the turbine (else the view falls back to an earlier level and says why).
 Outputs: a short check run printed below, then the page at http://127.0.0.1:<port>/; Ctrl+C stops.
 Data sources: the published drivetrain and tower (dimensions, masses, materials, per-bin loads)
-from the public visible cases of families K, L and M (windviz.cases); turbine sheet and tables
+from the public visible cases of modules K, L and M (windviz.cases); turbine sheet and tables
 from your windpower package.
 Units: m, MN m, kN m, MPa, Hz, m/s.  Packages: windviz (numpy).
 """
@@ -51,31 +51,31 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 06: your drivetrain and tower loads (K, L, M) on the running turbine, the tower drawn bent.")
+print("Level 06: your drivetrain and tower loads (K, L, M) on the running turbine, the tower drawn bent.")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
 print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "none"))
 
 # ---------------------------------------------------------------------------
-# 2. The turbine (steps 04-05) with your drivetrain and tower loads
+# 2. The turbine (levels 04-05) with your drivetrain and tower loads
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, step=6,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, level=6,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
 sc["notes"] = sc["notes"] + notes + more
 
 sup = live.layer(src, live.sources.SupportLoads)
-turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (step 04)
+turb = live.layer(src, live.sources.SupervisedTurbine)        # your whole controller (level 04)
 if sup is not None and turb is not None:
     f = sup.fns
     rpm_lo, rpm_hi = sup.struct["freq"]["n_min_rpm"], sup.struct["freq"]["n_max_rpm"]
@@ -108,9 +108,9 @@ if sup is not None and turb is not None:
           % (U_start, TURB, SPEED, ", running" if START_RUNNING else ", parked (a start takes 1-2 min)"))
     print("Showing: %s." % label)
 else:
-    print("Showing: %s (families K, L, M and E-H are needed for the drivetrain and tower loads)." % label)
+    print("Showing: %s (modules K, L, M and E-H are needed for the drivetrain and tower loads)." % label)
     if sup is not None:
-        print("Your drivetrain and tower loads ride on your torque law alone (family H is not passing).")
+        print("Your drivetrain and tower loads ride on your torque law alone (module H is not passing).")
 
 # ---------------------------------------------------------------------------
 # 3. Serve the live view
@@ -120,4 +120,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 07, the dynamics -- the tower and blades vibrating (M-Q).")
+print("Stopped.  Next: level 07, the dynamics -- the tower and blades vibrating (M-Q).")

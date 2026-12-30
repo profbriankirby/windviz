@@ -1,10 +1,10 @@
 """
-windviz.live.ipc -- build-up step 09b: INDIVIDUAL PITCH CONTROL by YOUR family-S functions on the
+windviz.live.ipc -- level 09b: INDIVIDUAL PITCH CONTROL by YOUR family-S functions on the
 running turbine.
 
 Purpose
 -------
-Until step 09b the wind was uniform over the rotor and the three blades shared one pitch.  Now the
+Until level 09b the wind was uniform over the rotor and the three blades shared one pitch.  Now the
 wind is faster at the top of the rotor (shear), crosses the rotor at an angle when the nacelle is
 misaligned (yaw error), and carries slow eddies bigger than the rotor (turbulence gradients), so each
 blade's root flap moment rises and falls once per revolution (1P).  Your controller measures the
@@ -12,7 +12,7 @@ three moments, turns them into a tilt and a yaw moment (Coleman), and pitches ea
 differently to cancel them.  Watch the 1P load and its fatigue fall when you switch it on, and the
 pitch offsets it costs.
 
-Method (family S; Bossanyi 2003, Wind Energy 6:119-128; Burton et al. 2011, Wind Energy Handbook,
+Method (module S; Bossanyi 2003, Wind Energy 6:119-128; Burton et al. 2011, Wind Energy Handbook,
 Sec. 8.5; van Engelen 2006, ECN-RX--06-068)
 ------
   azimuth          blade 1 at psi_1 (rad, psi = 0: blade up, increasing as the rotor turns:
@@ -22,11 +22,11 @@ Sec. 8.5; van Engelen 2006, ECN-RX--06-068)
                    height above the hub  z = r_s cos psi; across the rotor  y = -r_s sin psi
                    normal wind    U_n = U_eff (1 + z / z_hub)^alpha / k_alpha
                                         + g_v(t) z / R + g_h(t) y / R
-                       U_eff    the rotor wind of steps 04-09 (with the yaw loss of step 09)
+                       U_eff    the rotor wind of levels 04-09 (with the yaw loss of level 09)
                        alpha    shear exponent (slider; power law, IEC 61400-1 ed. 3, 6.3.1.2),
                                 k_alpha its mean over the rotor disk (so the rotor average stays U_eff)
                        g_v, g_h vertical and horizontal gradients of the turbulence at the tip (m/s):
-                                the hub-point turbulence record of family H's visible case read at
+                                the hub-point turbulence record of module H's visible case read at
                                 two other times (one and two thirds of the record later: nearly
                                 independent), scaled to sigma_g = s sigma_1(U) c_g,
                                 c_g = sqrt((1 - rho(2R)) / 2), rho(D) the correlation of two points D
@@ -38,10 +38,10 @@ Sec. 8.5; van Engelen 2006, ECN-RX--06-068)
                                 U sin e adds to or takes from the blade's own speed -- the advancing
                                 and retreating blade; the skewed wake's extra induction is left out)
   section load     Fn'_s = fn(lambda_s, beta + dbeta_k; s) U_n^2,  lambda_s = V_t R / (r_s U_n)
-                   fn: YOUR BEM's section loads (family T, bem_sections) tabulated over (lambda, beta)
-                   in step 05 (homework.section_tables).  Each section is taken in equilibrium with
-                   its own wind (quasi-steady, as in family S's plant), at its own pitch.
-  root moment      M_k = YOUR flap_moment(r, Fn'_k, r_hub) at the root (family J), for each blade
+                   fn: YOUR BEM's section loads (module T, bem_sections) tabulated over (lambda, beta)
+                   in level 05 (homework.section_tables).  Each section is taken in equilibrium with
+                   its own wind (quasi-steady, as in module S's plant), at its own pitch.
+  root moment      M_k = YOUR flap_moment(r, Fn'_k, r_hub) at the root (module J), for each blade
                    (with your pitch offsets when IPC is on; compare by switching IPC off and on)
   tilt and yaw     YOUR coleman(M, psi_1): M_tilt = (2/3) sum M_i cos psi_i, M_yaw = (2/3) sum M_i sin psi_i
   controller       YOUR ipc_step every dt (S's visible interval, 0.1 s) with gains from YOUR
@@ -54,7 +54,7 @@ Sec. 8.5; van Engelen 2006, ECN-RX--06-068)
   1P analysis      YOUR load_1p on blade 1's moment over the last 120 s, every
                    5 s: amplitude of the 1P harmonic and DEL (slope m from S's case) for n_eq in
                    S's convention (its visible case: 600 cycles for 120 s, i.e. 5 per second of
-                   history), so the readouts compare with family S's published values.  The rotor speed wanders in turbulence, so
+                   history), so the readouts compare with module S's published values.  The rotor speed wanders in turbulence, so
                    load_1p (which fits cos(Omega t) at one Omega) is given the 'azimuth time'
                    t* = psi_1 / Omega (psi_1 unwrapped): Omega t* is then exactly the azimuth and
                    the fit finds the 1P harmonic however the speed varies (the DEL does not depend
@@ -76,8 +76,8 @@ Simplifications (stated on the page): the pitch offsets do not change the rotor'
 (they average out over a revolution); the per-blade moments are quasi-static (no blade flap
 dynamics in this layer); tower shadow and the skewed wake are left out.
 
-Inputs: the source of steps 05-09 (sources.BladeLoads below it, sources.SupervisedTurbine at its
-base, yaw.YawControl when step 09 is on) and homework.ipc_data's result.
+Inputs: the source of levels 05-09 (sources.BladeLoads below it, sources.SupervisedTurbine at its
+base, yaw.YawControl when level 09 is on) and homework.ipc_data's result.
 Units: m, m/s, rad (deg on the page), N m (MN m on the page), s.  Packages: numpy.
 """
 
@@ -108,11 +108,11 @@ def coherence_factor(D, U, z_hub):
 
 
 class IndividualPitch:
-    """Individual pitch control on a running turbine (module header).  inner: the step 05-09 source;
+    """Individual pitch control on a running turbine (module header).  inner: the level 05-09 source;
     idata: homework.ipc_data's result; z_hub: hub height (m)."""
 
     FORWARD = sources.BladeLoads.FORWARD
-    WINDOW_S = 120.0                        # the 1P analysis window (s; as family S's cases)
+    WINDOW_S = 120.0                        # the 1P analysis window (s; as module S's cases)
     GAIN_EVERY_S = 5.0                      # gains recomputed at the operating point this often (s)
 
     # ------------------------------------------------------------------
@@ -126,11 +126,11 @@ class IndividualPitch:
         self.base = layer(inner, sources.SupervisedTurbine)
         self.bl = layer(inner, sources.BladeLoads)
         if self.base is None or self.bl is None:
-            raise ValueError("individual pitch control needs your whole controller (step 04) and blade loads (step 05)")
+            raise ValueError("individual pitch control needs your whole controller (level 04) and blade loads (level 05)")
         self.yc = layer(inner, _yaw.YawControl)
         self.dt_s, self.yaw0 = inner.dt_s, inner.yaw0
         self.R, self.B = float(self.base.R), int(self.base.B)
-        # the sections of your BEM (step 05) and their widths (midpoints; the hub and the tip close the ends)
+        # the sections of your BEM (level 05) and their widths (midpoints; the hub and the tip close the ends)
         r = np.asarray(self.bl.r_all, float)
         edges = np.concatenate(([self.bl.r_hub], 0.5 * (r[1:] + r[:-1]), [self.R]))
         self.r, self.dr, self.r_hub = r, np.diff(edges), float(self.bl.r_hub)
@@ -150,7 +150,7 @@ class IndividualPitch:
         self.schedule = []                                          # [(t_s, key, value)], from view start
         self._kal = {}                                              # k_alpha by alpha (cache)
         self._cg = {}                                               # c_g by rounded U (cache)
-        # fixed scales: the root moment at the design point (as step 05) x 1.6
+        # fixed scales: the root moment at the design point (as level 05) x 1.6
         M0 = float(self.bl.channels["M_root"].get("max", 1.0))      # MN m, already 1.6 x design
         dmax = float(idata["dbeta_max_deg"])
         S_ = "S"

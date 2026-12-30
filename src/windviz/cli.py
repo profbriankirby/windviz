@@ -1,17 +1,17 @@
 """
 windviz.cli -- the command line.
 
-  windviz status                 which of your homework families pass, and which views that unlocks
+  windviz status                 which of your modules pass, and which views that unlocks
   windviz list                   the views, their levels, and what unlocks the next level
   windviz <view> [options]       draw a view: rotor, performance, dashboard, modes, farm
 
 Options:
   --package <folder>     your windpower folder (or the folder holding it); default: found from here
-  --version F2 [B1 ...]  the version of a family you did (default: windviz finds the one that passes)
+  --version F2 [B1 ...]  the version of a module you did (default: windviz finds the one that passes)
   --level <n>            draw a lower level than the highest you have unlocked (0 = the first)
   --reference            draw the course's answers to the visible cases instead of yours (labeled)
   --movie                also write the view's movie (slower)
-  --fresh                check every family again, ignoring the saved results
+  --fresh                check every module again, ignoring the saved results
   --out <folder>         where to write (default windviz_out in the current folder)
   --set key=value ...    a view's settings, e.g. windviz rotor --set tsr=3 blades=4
 Packages: standard library.
@@ -115,7 +115,7 @@ def main(argv=None):
     ap.add_argument("--level", type=int)
     ap.add_argument("--reference", action="store_true")
     ap.add_argument("--movie", action="store_true")
-    ap.add_argument("--fresh", action="store_true", help="check every family again (ignore the cache)")
+    ap.add_argument("--fresh", action="store_true", help="check every module again (ignore the cache)")
     ap.add_argument("--out", default="windviz_out")
     ap.add_argument("--set", nargs="*", default=[], help="view settings such as tsr=3 blades=4")
     args = ap.parse_args(argv)

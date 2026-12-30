@@ -1,10 +1,10 @@
 """
-01_spinning_turbine.py -- build-up step 01 of the live turbine view: a whole turbine, to scale and
+01_spinning_turbine.py -- level 01 of the live turbine view: a whole turbine, to scale and
 with its real blade shape, turning at a constant speed in your browser.
 
 Purpose: the first layer of the live simulator (windviz.live).  Nothing is simulated yet: the rotor
-turns at a speed you set.  Every later step replaces or adds to one piece of this script -- the
-SOURCE that moves the turbine (step 03: your torque law in turbulent wind) or the signals beside it.
+turns at a speed you set.  Every later level replaces or adds to one piece of this script -- the
+SOURCE that moves the turbine (level 03: your torque law in turbulent wind) or the signals beside it.
 
 Method (the kinematics of a rigid rotor at constant speed Omega):
   azimuth of blade 1      psi(t) = psi0 - Omega t        (clockwise seen from upwind)
@@ -19,9 +19,9 @@ tower diameters as published.  Hub and nacelle shapes are illustrative (only the
 published).  A 1.8-m person and a 12-m bus stand at the base of land-based towers for scale.
 
 Inputs: the parameters below.  With PACKAGE set to the folder holding your windpower package,
-windviz checks which course families pass; TURBINE = "your_rotor" then draws your blade.json
-(family B) on a generic tower.  If your package is missing or does not pass, the view falls back to
-a published turbine and says why -- it never stops for a missing homework function.
+windviz checks which course modules pass; TURBINE = "your_rotor" then draws your blade.json
+(module B) on a generic tower.  If your package is missing or does not pass, the view falls back to
+a published turbine and says why -- it never stops for a missing module function.
 Outputs: a page at http://127.0.0.1:<port>/ (opens in your browser); stop with Ctrl+C.
 Data sources: IEA Wind TCP Task 37 IEA-15-240-RWT (Gaertner et al. 2020, NREL/TP-5000-75698);
   NREL 5-MW (Jonkman et al. 2009, NREL/TP-500-38060), windIO descriptions (Apache-2.0).
@@ -31,7 +31,7 @@ Units: m, rpm, deg, Hz.  Packages: windviz (numpy; the page uses three.js, shipp
 # ---------------------------------------------------------------------------
 # 0. Parameters
 # ---------------------------------------------------------------------------
-TURBINE = "IEA15MW"     # "IEA15MW", "NREL5MW", or "your_rotor" (needs PACKAGE and family B)
+TURBINE = "IEA15MW"     # "IEA15MW", "NREL5MW", or "your_rotor" (needs PACKAGE and module B)
 PACKAGE = None          # folder holding your windpower package, e.g. r"C:\Users\me\wind" (None: looked up, see README)
 RPM = None              # rotor speed (rpm); None: the turbine's rated speed
 SPEED = 1.0             # simulated seconds per wall-clock second (1 = real time)
@@ -48,12 +48,12 @@ PUBLISHED_TIP_SPEED = {"IEA15MW": 95.0, "NREL5MW": 80.0}
 import math                                   # noqa: E402
 
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 01: a turbine to scale, turning at a constant speed (no physics yet).")
+print("Level 01: a turbine to scale, turning at a constant speed (no physics yet).")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 R, B = sc["R_m"], d["B"]
@@ -86,5 +86,5 @@ def ready(url):
 
 
 live.run(TURBINE, PACKAGE, rpm=rpm, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready,
-         steady=False)                         # keep step 01's constant speed even if C passes
-print("Stopped.  Next: step 02 adds the steady operating point at a wind speed (needs family C; thrust needs T).")
+         steady=False)                         # keep level 01's constant speed even if C passes
+print("Stopped.  Next: level 02 adds the steady operating point at a wind speed (needs module C; thrust needs T).")

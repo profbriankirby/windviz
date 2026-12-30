@@ -4,14 +4,14 @@ moves in real time or faster, and keeps the latest frame for the page.
 
 Time (windviz PLAN decision 9e): SPEED (1 to 3600) speeds up the SIMULATION -- the wind, its
 direction, the controller, everything slow -- but never the drawing: the page always turns the rotor
-at its real rate Omega (and, in later steps, sways the tower at its real frequency).  There is no
+at its real rate Omega (and, in later levels, sways the tower at its real frequency).  There is no
 slow motion.  The time charts stretch their window with the speed, so traces cross the screen at the
 same pace at any speed.
 Clock: every wall-clock tick (about 1/120 s) the engine owes the source
   (wall time since the last tick) x speed      seconds of simulated time
 and steps the source until it has caught up (at most MAX_STEPS_PER_TICK steps, so a slow source
 falls behind the clock instead of freezing the computer; the page then shows the speed achieved).
-A quasi-steady source (no dynamics, e.g. step 02's steady operating point) may declare max_dt_s, the
+A quasi-steady source (no dynamics, e.g. level 02's steady operating point) may declare max_dt_s, the
 largest step that leaves its result unchanged; at high speed the engine then takes fewer, longer
 steps (step(h) with dt_s <= h <= max_dt_s).  A dynamic source keeps its own dt_s.
 Envelope: at 60 x real time each frame the page receives covers 2 s of simulated time, so sampling
@@ -21,7 +21,7 @@ sent ("env": {key: [min, max]}); the page draws them as a band under the line, a
 does.
 Robustness: a source that raises, or returns a non-number, does not stop the engine: a failing
 step pauses the run and the page shows the message; a bad signal value is sent as null and named in
-the frame's warnings.  Your homework functions run inside sources, so this is what keeps a
+the frame's warnings.  Your module functions run inside sources, so this is what keeps a
 half-finished function from crashing the view.
 Packages: standard library, numpy.
 """

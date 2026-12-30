@@ -1,6 +1,6 @@
 # windviz
 
-Draw and animate **your own** wind-turbine homework: your rotor in 3-D, your rotor's power map,
+Draw and animate **your own** wind-turbine modules: your rotor in 3-D, your rotor's power map,
 your controller flying the turbine through a gust, your vibration modes and Campbell diagram,
 and the flow through a wind farm with your wake models.  windviz is not graded; it is for you.
 
@@ -19,8 +19,8 @@ Go to the folder that holds your `windpower` folder (the package you build in th
 
     windviz status
 
-windviz runs your functions on each homework's visible cases -- the same cases as its design tool
-page -- and shows which families pass and which views that unlocks.  Then draw a view:
+windviz runs your functions on each module's visible cases -- the same cases as its design tool
+page -- and shows which modules pass and which views that unlocks.  Then draw a view:
 
     windviz rotor                  your rotor, still, from two directions
     windviz rotor --movie          ... and spinning
@@ -38,7 +38,7 @@ Pictures and movies are written to `windviz_out/` (change it with `--out <folder
 | `--level <n>` | draw a simpler level than your highest |
 | `--set key=value ...` | a view's settings, e.g. `windviz rotor --level 0 --set tsr=3 blades=4` |
 | `--reference` | draw the course's answers to the visible cases (where a view offers it), labeled |
-| `--fresh` | check every family again |
+| `--fresh` | check every module again |
 
 `windviz list` shows every view's levels and what unlocks the next one.
 
@@ -48,17 +48,17 @@ A whole turbine to scale, turning in real time in your browser, with signals bes
 
     python -c "from windviz import live; live.run('IEA15MW')"
 
-The folder `steps/` builds it up one layer at a time: `steps/01_spinning_turbine.py` ...
-`steps/08_active_tower_damping.py`, each with its parameters at the top, each layer unlocked by
-the course families it uses (table and how a step finds your package: steps/README.md).
+The folder `levels/` builds it up one layer at a time: `levels/01_spinning_turbine.py` ...
+`levels/08_active_tower_damping.py`, each with its parameters at the top, each layer unlocked by
+the course modules it uses (table and how a level finds your package: levels/README.md).
 
 It runs a small web server on your own computer (http://127.0.0.1:8765/; Ctrl+C stops it) and
-grows with your homework: give it your folder (`live.run('your_rotor', package='.')`) and each
-capability appears when the families it needs pass.  A missing or failing function never stops it.
-With family C passing (`live.run('NREL5MW', package='.')`) the turbine flies your steady operating
+grows with your modules: give it your folder (`live.run('your_rotor', package='.')`) and each
+capability appears when the modules it needs pass.  A missing or failing function never stops it.
+With module C passing (`live.run('NREL5MW', package='.')`) the turbine flies your steady operating
 schedule at a wind speed you set, with power, rotor-speed and pitch curves beside it; with T too,
 the thrust from your performance tables.
-With family E too, the rotor is flown by your torque_step through turbulent wind (rotor inertia, power
+With module E too, the rotor is flown by your torque_step through turbulent wind (rotor inertia, power
 out, your torque-speed curve with the operating point moving on it).
 With E, F, G and H, your whole controller starts the turbine from rest, runs it and stops it in a
 storm, in the course's plant (brake, pitch actuator).
@@ -69,7 +69,7 @@ stress and gearbox torques, the tower-top moments, the tower's bending, buckling
 deflection (the inset's "tower" view), and its frequencies (quasi-static).
 With O (and M) and P (and N), the inset's "Campbell" view plots your tower's and rotating blade's
 frequencies against rotor speed with the rotor orders 1P, 3P, 6P, 9P, the whirl of the rotor on its
-mount and the crossings, and a line follows the current rotor speed (each family adds its lines).
+mount and the crossings, and a line follows the current rotor speed (each module adds its lines).
 With Q (and M-P), the turbine vibrates: the tower's fore-aft and side-side modes and each blade's
 flap mode run in time by your newmark_modal, damped by your aero_damping; sliders add a rotor mass
 imbalance (ice or snow), a pitch error on blade 1 and the load each blade loses passing the tower,
@@ -81,7 +81,7 @@ your controller sees, with an undamped twin of the whole turbine drawn in gray i
 sliders set the target added damping of each damper and switch the notch.
 The speed menu (1 to 3600 x real time) speeds up the wind and everything slow, never the
 rotor: it is always drawn turning at its real speed, and the time charts below it (up to 8)
-stretch their window with the speed. Offshore (the IEA 15-MW on its monopile), a sea at 90 degrees to the wind -- set by its significant wave height and peak period -- pushes the tower sideways, weighted by the shape your family-M elements give the monopile: there the side-side damper pays. A slider sets the pitch loop's natural frequency for both turbines (your controller_params is run again): raised toward the tower frequency, the loop takes the tower's damping away and the tower rings. Build-up step 08 also opens on a rated rotor speed raised until 1P meets the side-side frequency, where the damper cuts the sway about as 1/zeta.
+stretch their window with the speed. Offshore (the IEA 15-MW on its monopile), a sea at 90 degrees to the wind -- set by its significant wave height and peak period -- pushes the tower sideways, weighted by the shape your module-M elements give the monopile: there the side-side damper pays. A slider sets the pitch loop's natural frequency for both turbines (your controller_params is run again): raised toward the tower frequency, the loop takes the tower's damping away and the tower rings. Level 08 also opens on a rated rotor speed raised until 1P meets the side-side frequency, where the damper cuts the sway about as 1/zeta.
 
 ## What unlocks what
 
@@ -93,7 +93,7 @@ stretch their window with the speed. Offshore (the IEA 15-MW on its monopile), a
 | modes | M: tower; + N: blade; + O: support structure; + P: Campbell diagram |
 | farm | X: one wake; + Y: a whole farm; + Z: wake steering |
 
-A picture is only as right as the functions behind it, so a view unlocks only when its families
+A picture is only as right as the functions behind it, so a view unlocks only when its modules
 pass their visible cases.
 
 ## For the instructor

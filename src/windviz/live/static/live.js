@@ -169,8 +169,8 @@ function buildTurbine(sc) {
   T.rotor.add(new THREE.Mesh(geometry(m.hub), material(0xd6d9dc)));
   T.rotor.add(T.spin);
   const bladeGeo = geometry(m.blade);
-  // one geometry per blade: they bend alike in step 05 (quasi-static) and each its own way from
-  // step 07b on (vibrating: state.defl_b)
+  // one geometry per blade: they bend alike in level 05 (quasi-static) and each its own way from
+  // level 07b on (vibrating: state.defl_b)
   T.bladeGeos = [bladeGeo];
   for (let k = 1; k < sc.B; k++) T.bladeGeos.push(bladeGeo.clone());
   T.bladeGeo = bladeGeo;
@@ -395,9 +395,9 @@ function arrow(g, x0, y0, x1, y1, col, wdt, label, side = 1) {
     g.fillText(label, (x0 + x1) / 2 - side * uy * off, (y0 + y1) / 2 - side * ux * off + 4);
   }
 }
-// The inset selector (step 05 on): 'aero' (the section at 2/3 R) or 'bend' (blade 1 as a beam).
+// The inset selector (level 05 on): 'aero' (the section at 2/3 R) or 'bend' (blade 1 as a beam).
 // The choice is remembered by the browser; the bending view is offered only when the source sends
-// blade loads (setup.bend), so earlier steps show the aerodynamic view alone.
+// blade loads (setup.bend), so earlier levels show the aerodynamic view alone.
 let insetMode = new URLSearchParams(location.search).get('inset') || localStorage.getItem('windviz.inset') || 'aero';   // ?inset=bend also works
 function sizeInset() {
   // aerodynamics: one inset at the lower right.  Bending: the blade at the LOWER LEFT (#inset2) and
@@ -436,7 +436,7 @@ document.querySelectorAll('#insetsel button').forEach((bt) => {
   bt.onclick = () => { insetMode = bt.dataset.inset; localStorage.setItem('windviz.inset', insetMode); sizeInset(); };
 });
 function drawInset() {
-  // the views on offer: aerodynamics (with the section), bending (step 05), tower (step 06)
+  // the views on offer: aerodynamics (with the section), bending (level 05), tower (level 06)
   const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower),
                  campbell: !!(setup && setup.campbell), ipc: !!(setup && setup.ipc) };
   const sel = $('insetsel'), offer = Object.values(have).filter(Boolean).length >= 2;
@@ -464,7 +464,7 @@ function drawInset() {
   const g = cv.getContext('2d');
   g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
   const v = last.state.values, beta = last.state.pitch_deg[0];
-  // step 09b: blade 1 in its OWN wind (shear, yaw crossflow, gusts): U_sec, V_t (ipc.py); before: the rotor's
+  // level 09b: blade 1 in its OWN wind (shear, yaw crossflow, gusts): U_sec, V_t (ipc.py); before: the rotor's
   const own = !!last.state.sec_blade1;
   const a = v.a || 0, ap = v.a_t || 0, Om = (v.rpm || 0) * Math.PI / 30, r = sec.r_m;
   const U = own ? (v.U_sec || 0) : (v.U || 0), Vt = own ? (v.Vt_sec || 0) : Om * r;
@@ -524,7 +524,7 @@ function drawInset() {
 }
 
 // ---------------------------------------------------------------------------
-// The blade-bending inset (step 05): blade 1 drawn pointing straight down, seen from the side (wind
+// The blade-bending inset (level 05): blade 1 drawn pointing straight down, seen from the side (wind
 // from the left, the tower to its right), at TRUE scale -- the hub, cone k and shaft tilt tau
 // (together they turn the blade upwind by k + tau), the prebend (only the tip value is published:
 // drawn as prebend (s/L)^2, an assumed shape), the undeflected blade dashed, the bent blade solid
@@ -648,7 +648,7 @@ function drawBend() {
 }
 
 // ---------------------------------------------------------------------------
-// The tower inset (step 06): at the LOWER LEFT the tower and the rotor-nacelle assembly from the
+// The tower inset (level 06): at the LOWER LEFT the tower and the rotor-nacelle assembly from the
 // side (wind from the left), true scale except the deflection, which is drawn EXAGGERATED
 // (setup.tower.exaggerate, x20: a 0.5 m sway is invisible on a 150 m tower), the undeflected
 // tower dashed, the thrust T at the hub and the weights at their centers of mass; at the LOWER
@@ -740,7 +740,7 @@ function drawTower() {
 }
 
 // ---------------------------------------------------------------------------
-// The Campbell diagram (step 07): every natural frequency your O and P functions give (setup.campbell,
+// The Campbell diagram (level 07): every natural frequency your O and P functions give (setup.campbell,
 // computed once at start-up) against the rotor speed n, with the rotor orders hP (f = h n / 60: 1P
 // from an imbalance, 3P, 6P, 9P from each blade passing the tower or sweeping through sheared
 // wind), the operating speed range shaded, the crossings your nP_crossings found inside it, the
@@ -753,7 +753,7 @@ const CAMPBELL_STYLE = {
   tower: ['#2c3e50', []], tower2: ['#2c3e50', [5, 3]], flap: ['#2471a3', []], flap2: ['#2471a3', [5, 3]], edge: ['#27ae60', []],
 };
 // ---------------------------------------------------------------------------
-// The IPC inset (step 09b; ipc.py's state.ipc, every controller interval).  LEFT: the rotor seen
+// The IPC inset (level 09b; ipc.py's state.ipc, every controller interval).  LEFT: the rotor seen
 // from upwind (psi = 0 up, the blades turning clockwise), each blade painting its sector with the
 // chosen quantity as it passes -- local wind U_n, angle of attack alpha, load Fn' (each as its
 // departure from the mean around its ring: the 1P pattern, not the radial growth) or the pitch
@@ -1040,8 +1040,8 @@ function drawCampbell() {
 }
 
 // ---------------------------------------------------------------------------
-// Bending blades (step 05): the source sends the flapwise deflection delta at fractions of the
-// blade length (setup.bend.fracs; state.defl_m, quasi-static: your tip_deflection; from step 07b
+// Bending blades (level 05): the source sends the flapwise deflection delta at fractions of the
+// blade length (setup.bend.fracs; state.defl_m, quasi-static: your tip_deflection; from level 07b
 // state.defl_b, one list per blade, vibrating: your newmark_modal); each vertex of a blade's mesh
 // moves along the blade's flap axis (blade frame x) by delta interpolated at its span position.
 // ---------------------------------------------------------------------------
@@ -1093,7 +1093,7 @@ function animate() {
     updatePowerFlow(running ? wallDt : 0, st.values.power_MW);
     updateBend(st);
     T.yaw.rotation.z = heading(yawNow);
-    // each blade at its own pitch (step 09b); faster than real time the drawn azimuth is not the
+    // each blade at its own pitch (level 09b); faster than real time the drawn azimuth is not the
     // simulated one, so the offsets would land on the wrong blades: draw the collective pitch then
     const pMean = st.pitch_deg.reduce((s, p) => s + p, 0) / st.pitch_deg.length;
     st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -(last.speed <= 1 ? p : pMean) * DEG; });
@@ -1143,7 +1143,7 @@ function buildSidebar() {
     };
     $('inputs').appendChild(d);
   }
-  // the signal table, grouped by the family that provides each signal
+  // the signal table, grouped by the module that provides each signal
   const rows = [];
   let fam = null;
   for (const [k, c] of Object.entries(setup.channels)) {
@@ -1189,7 +1189,7 @@ let chosen = [];                         // [{k, user}] in chart order; user: ch
 // Linked signals (setup.groups, e.g. the torques on the rotor): each keeps its own checkbox under its
 // family; checking one checks (and highlights) them all and plots them on ONE chart, item "g:<name>".
 const LINE_COLORS = ['#1f5f99', '#d35400', '#8e44ad', '#16a085'];
-const TWIN_GRAY = '#95a5a6';            // a group's "gray" members (step 08's undamped twin)
+const TWIN_GRAY = '#95a5a6';            // a group's "gray" members (level 08's undamped twin)
 // the line color of member k (index j among the chart's members) of group grp
 function memberColor(grp, k, j) {
   return grp && (grp.gray || []).includes(k) ? TWIN_GRAY : LINE_COLORS[j % LINE_COLORS.length];
@@ -1437,7 +1437,7 @@ function buildXY() {
   $('xy').innerHTML = '';
   xyCharts = [];
   const list = setup.xy || [];
-  if (!list.length) { $('xy').innerHTML = '<div class="hint">none yet: they come with the steady operating point (families T and C)</div>'; return; }
+  if (!list.length) { $('xy').innerHTML = '<div class="hint">none yet: they come with the steady operating point (modules T and C)</div>'; return; }
   for (const spec of list) {
     const c = document.createElement('canvas');
     $('xy').appendChild(c);

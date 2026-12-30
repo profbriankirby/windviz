@@ -6,7 +6,7 @@ Two kinds of turbine:
               descriptions, exported by tools/export_turbines.py into data/turbines/<name>.json:
               blade planform (chord, twist, section offset, prebend, relative thickness) and its
               airfoils, hub diameter and precone, shaft tilt, overhang, tower (and monopile) diameters
-  your rotor  the blade you designed in family B (windpower/blade.json) on the rotor of the B version
+  your rotor  the blade you designed in module B (windpower/blade.json) on the rotor of the B version
               it meets (blade count, radius, hub radius, airfoil shapes).  B designs only a rotor, so
               its tower, hub and nacelle are GENERIC: scaled from the rotor radius by the rules below
               (labeled as such in the view).
@@ -28,7 +28,7 @@ import numpy as np
 DATA = Path(__file__).resolve().parents[1] / "data" / "turbines"
 N_SIDE = 41                 # outline points per airfoil surface (the same as the exported turbines)
 
-# Generic support structure for a rotor that has none (family B designs only the rotor).  Ratios
+# Generic support structure for a rotor that has none (module B designs only the rotor).  Ratios
 # typical of three-bladed upwind turbines (from the two reference turbines above: hub height /
 # rotor radius 1.24-1.43, tower base diameter / radius 0.083-0.095): illustrative, not a design.
 GENERIC = {"hub_height_over_R": 1.4, "tower_base_D_over_R": 0.09, "tower_top_D_over_R": 0.055,
@@ -61,7 +61,7 @@ def tip_radius(d):
 
 
 # ---------------------------------------------------------------------------
-# 2. A student's rotor (family B) on a generic support structure
+# 2. A student's rotor (module B) on a generic support structure
 # ---------------------------------------------------------------------------
 def resample_outline(x, y):
     """Outline (x/c, y/c) given as one loop (trailing edge -> one surface -> leading edge -> the

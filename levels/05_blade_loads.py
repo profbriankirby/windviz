@@ -1,16 +1,16 @@
 """
-05_blade_loads.py -- build-up step 05 of the live turbine view: the BLADE LOADS of the running
-turbine, from YOUR functions -- the loads along the span from your BEM (family T), your bending
-moment, tip deflection and tip-tower clearance (family J), your fatigue DEL (family I) and your
-blade frequencies (family N).  The blades are drawn bent.
+05_blade_loads.py -- level 05 of the live turbine view: the BLADE LOADS of the running
+turbine, from YOUR functions -- the loads along the span from your BEM (module T), your bending
+moment, tip deflection and tip-tower clearance (module J), your fatigue DEL (module I) and your
+blade frequencies (module N).  The blades are drawn bent.
 
-Purpose: the fifth layer of the live simulator (windviz.live).  Step 04's turbine (your whole
+Purpose: the fifth layer of the live simulator (windviz.live).  Level 04's turbine (your whole
 controller in the course plant) runs as before; on top of it, every 0.25 s of simulated time, the
 loads along the blade are recomputed and the blades are drawn deflected.  The loads are
 QUASI-STATIC: the blade bends at once to the present load, without vibrating (its vibration comes
-with the dynamics of families M-Q, a later step).
+with the dynamics of modules M-Q, a later level).
 
-Method (Burton et al. 2011, Wind Energy Handbook, Ch. 3 and 7; course families T, J, I, N):
+Method (Burton et al. 2011, Wind Energy Handbook, Ch. 3 and 7; course modules T, J, I, N):
   loads along the span  Fn'(r) = U^2 fn(lambda, beta; r): your bem_sections, run once at start-up on a
                         grid of tip-speed ratio lambda and pitch beta, scaled by U^2 (Reynolds-number
                         effects neglected)
@@ -24,11 +24,11 @@ Method (Burton et al. 2011, Wind Energy Handbook, Ch. 3 and 7; course families T
   running DEL           your fatigue_del of the root moment over the last 10 min (S-N slope m = 10,
                         1-Hz equivalent)
   blade frequencies     your blade_modes (not rotating), compared with the blade-passing 3P
-Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; families T, I, J
-and N must pass, and E-H for the turbine (else the view falls back to an earlier step and says why).
+Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; modules T, I, J
+and N must pass, and E-H for the turbine (else the view falls back to an earlier level and says why).
 Outputs: a short check run printed below, then the page at http://127.0.0.1:<port>/; Ctrl+C stops.
 Data sources: the published blade's stiffness, cap depth and geometry from the public visible cases
-of families J and N (windviz.cases); turbine sheet and tables from your windpower package.
+of modules J and N (windviz.cases); turbine sheet and tables from your windpower package.
 Units: m, MN m, microstrain, Hz, m/s.  Packages: windviz (numpy).
 """
 
@@ -48,24 +48,24 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 05: your blade loads (T, J, I, N) on the running turbine, the blades drawn bent.")
+print("Level 05: your blade loads (T, J, I, N) on the running turbine, the blades drawn bent.")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
 print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "none"))
 
 # ---------------------------------------------------------------------------
-# 2. The turbine (step 04) with your blade loads
+# 2. The turbine (level 04) with your blade loads
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, step=5,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, level=5,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
@@ -78,7 +78,7 @@ if isinstance(src, live.sources.BladeLoads):
     print("Your blade frequencies (not rotating): flap %.3f Hz, edge %.3f Hz; 3P at rated speed %.3f Hz "
           "(flap / 3P = %.2f); blade mass %.0f kg." % (f["f_flap_Hz"][0], f["f_edge_Hz"][0], f3P,
                                                      f["f_flap_Hz"][0] / f3P, f["blade_mass_kg"]))
-    sc["notes"] = sc["notes"] + ["your blade's natural frequencies (family N, not rotating): flap %.3f Hz, "
+    sc["notes"] = sc["notes"] + ["your blade's natural frequencies (module N, not rotating): flap %.3f Hz, "
                                  "edge %.3f Hz; 3P at rated speed %.3f Hz" % (f["f_flap_Hz"][0], f["f_edge_Hz"][0], f3P)]
     print("Undeflected tip-tower clearance (your tip_clearance): %.1f m; design strain allowable %.0f microstrain."
           % (f["clearance0_m"], 1e6 * src.eps_allow))
@@ -95,7 +95,7 @@ if isinstance(src, live.sources.BladeLoads):
               "allowable), tip deflection %5.2f m, clearance %5.2f m."
               % (Um, v["power_MW"], v["M_root"], v["eps_cap"], 100 * v["eps_cap"] / (1e6 * src.eps_allow),
                  v["tip_defl"], v["clearance"]))
-    # the view's starting point, as step 04: the wind where your schedule reaches rated speed
+    # the view's starting point, as level 04: the wind where your schedule reaches rated speed
     U_start = U0 if U0 is not None else (src.inner.rated_speed_wind() or 10.0)
     src.inner.defaults(U0=U_start, turb=TURB)
     src.reset_loads()
@@ -105,7 +105,7 @@ if isinstance(src, live.sources.BladeLoads):
           % (U_start, TURB, SPEED, ", running" if START_RUNNING else ", parked (a start takes 1-2 min)"))
     print("Showing: %s." % label)
 else:
-    print("Showing: %s (families T, I, J, N and E-H are needed for the blade loads)." % label)
+    print("Showing: %s (modules T, I, J, N and E-H are needed for the blade loads)." % label)
 
 # ---------------------------------------------------------------------------
 # 3. Serve the live view
@@ -115,4 +115,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 06, shaft, tower-top and tower loads (K, L, M).")
+print("Stopped.  Next: level 06, shaft, tower-top and tower loads (K, L, M).")

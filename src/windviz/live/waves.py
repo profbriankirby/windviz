@@ -1,11 +1,11 @@
-"""Irregular sea waves pushing an offshore turbine's tower sideways (live build-up step 08, preset).
+"""Irregular sea waves pushing an offshore turbine's tower sideways (live level 08, preset).
 
 Purpose
     Offshore, wind and waves often come from different directions.  Waves at 90 deg to the wind push
     the monopile side-side, where the rotor gives almost no aerodynamic damping (only the structure's
     ~1 %).  When the sea's peak period lies near the side-side natural period, the tower rings.  This is
-    where the side-side damper (generator torque, family R) pays most.  This module makes the
-    generalized side-side force of such a sea on the first side-side mode, for step 08's preset.
+    where the side-side damper (generator torque, module R) pays most.  This module makes the
+    generalized side-side force of such a sea on the first side-side mode, for level 08's preset.
 
 Method (linear wave theory with the Morison inertia force; standard textbook offshore loading)
     1. Sea state: JONSWAP spectrum (DNV-RP-C205, eq. 3.5.5.4, from training data, not re-checked here)

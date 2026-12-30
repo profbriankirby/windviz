@@ -1,8 +1,8 @@
 """
-03_torque_law_in_turbulence.py -- build-up step 03 of the live turbine view: the rotor flown by
-YOUR torque law (family E) through turbulent wind, in real time -- the first step with dynamics.
+03_torque_law_in_turbulence.py -- level 03 of the live turbine view: the rotor flown by
+YOUR torque law (module E) through turbulent wind, in real time -- the first step with dynamics.
 
-Purpose: the third layer of the live simulator (windviz.live).  Step 02 jumped from one steady
+Purpose: the third layer of the live simulator (windviz.live).  Level 02 jumped from one steady
 point to the next; here the rotor has inertia, the wind is turbulent, and your sampled torque
 controller (torque_step) sets the generator torque every 0.05 s from the measured rotor speed.
 Watch the rotor speed lag the gusts, the operating point wander around your steady curves, the
@@ -22,12 +22,12 @@ Sec. 7.4; Burton et al. 2011, Wind Energy Handbook, Ch. 8):
                  sigma_1 = 0.14 (0.75 U_mean + 5.6 m/s) (IEC 61400-1 ed. 3, 6.3.1.3); s = 1 by default
   spin-up time   t_spin = J Omega_r^2 / P_rated: how long rated torque takes to accelerate the rotor
                  from rest to rated speed (a measure of how sluggish the rotor is)
-STAND-INS until step 04: the blade pitch follows your steady schedule (C) where it is in region 3,
+STAND-INS until level 04: the blade pitch follows your steady schedule (C) where it is in region 3,
 else fine pitch (an ideal pitch that knows the wind, so above rated the speed is unrealistically
 steady); the turbine parks when your schedule parks it at the MEAN wind (a stand-in supervisor).
 
-Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; families C and E
-must pass (else the view falls back to step 02 or 01 and says why).
+Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; modules C and E
+must pass (else the view falls back to level 02 or 01 and says why).
 Outputs: a short check run printed below, then the page at http://127.0.0.1:<port>/; Ctrl+C stops.
 Data sources: turbine sheet, table and turbulent winds from your windpower package and the public
 visible cases (windviz.cases).
@@ -48,16 +48,16 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 import numpy as np                            # noqa: E402
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 03: your torque law (E) flying the rotor through turbulent wind, in real time.")
+print("Level 03: your torque law (E) flying the rotor through turbulent wind, in real time.")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
@@ -66,7 +66,7 @@ print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "n
 # ---------------------------------------------------------------------------
 # 2. Your functions: the schedule (C) for the stand-ins, the torque controller (E)
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0, yaw_deg=NACELLE_DEG, step=3,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0, yaw_deg=NACELLE_DEG, level=3,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
@@ -100,7 +100,7 @@ if isinstance(src, live.sources.TorqueLoop):
     src.reset()
     print("Showing: %s.  Set the mean wind, the turbulence and the speed in the page." % label)
 else:
-    print("Showing: %s (families C and E are needed for the torque loop)." % label)
+    print("Showing: %s (modules C and E are needed for the torque loop)." % label)
 
 # ---------------------------------------------------------------------------
 # 3. Serve the live view
@@ -110,4 +110,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 04 replaces the stand-ins with your pitch controller and supervisor (F, G, H).")
+print("Stopped.  Next: level 04 replaces the stand-ins with your pitch controller and supervisor (F, G, H).")

@@ -14,9 +14,9 @@ Levels (windviz.registry):
                   your nP_crossings.
 --reference draws the expected outputs (frequencies) of the cases; the shapes then come from the
 course's own element formulas (Euler-Bernoulli, Hermite cubic; Przemieniecki 1968), which the
-homework states.
+module states.
 Shapes: on n_per_segment equal elements per interval between stations, each with EI and m linear-
-interpolated at its middle (as M's homework sets it), assembled into K and M, the base (root)
+interpolated at its middle (as module M sets it), assembled into K and M, the base (root)
 clamped, K phi = omega^2 M phi solved with scipy.linalg.eigh; the deflection DOFs of phi scaled to
 max |w| = 1.
 Outputs: modes.png (and campbell.png at level 3); with --movie tower_modes.mp4 (and blade_modes.mp4
@@ -87,7 +87,7 @@ def beam_shapes(element, z, EI, m, n_per, n_modes=4, M_top=0.0, J_top=0.0):
 # ---------------------------------------------------------------------------
 def _outputs(ctx, letter, function, contains=""):
     v = ctx["versions"].get(letter) or next(iter(cases.families()[letter]["versions"]))
-    # the LAST matching case: the families list a uniform test beam first and the real turbine after it
+    # the LAST matching case: the modules list a uniform test beam first and the real turbine after it
     c = [x for x in cases.visible(v) if x["function"] == function and contains in x["name"]][-1]
     if ctx["reference"]:
         return c, c["outputs"]

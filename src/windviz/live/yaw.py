@@ -1,18 +1,18 @@
 """
-windviz.live.yaw -- build-up step 09: YAW CONTROL by YOUR family-U functions on the running turbine.
+windviz.live.yaw -- level 09: YAW CONTROL by YOUR family-U functions on the running turbine.
 
 Purpose
 -------
-Until step 09 the wind blew straight into the rotor.  Now the wind direction wanders and shifts, the
+Until level 09 the wind blew straight into the rotor.  Now the wind direction wanders and shifts, the
 nacelle lags behind it, and the yaw error costs power.  Your yaw controller (industrial or PI)
 decides when and how fast to turn the nacelle: turning often keeps the error small but wears the
 yaw drive; turning rarely saves the drive and loses energy.  The view shows both sides of that
 trade, with your own running score.
 
-Method (family U; Burton et al. 2011, Wind Energy Handbook, Sec. 8.4; IEC 61400-1 ed. 3, 6.3.1.3)
+Method (module U; Burton et al. 2011, Wind Energy Handbook, Sec. 8.4; IEC 61400-1 ed. 3, 6.3.1.3)
 ------
   wind direction   theta(t) = theta_mean + s x (sigma_theta(U) / sigma_theta(8 m/s)) x d(t)  (deg, from)
-                   d(t): the nacelle direction history of family U's public visible case (20 min at
+                   d(t): the nacelle direction history of module U's public visible case (20 min at
                    0.5 s, made at 8 m/s by the course's direction model: IEC lateral turbulence,
                    sigma_v = 0.8 sigma_u, Kaimal spectrum, plus slow drifts), less its mean, looped
                    with a 10 s cross-fade; s the turbulence slider;
@@ -22,21 +22,21 @@ Method (family U; Burton et al. 2011, Wind Energy Handbook, Sec. 8.4; IEC 61400-
                    shift of 20 deg takes 40 s).
   yaw error        e = wrap(theta - phi_nac) in (-180, 180] deg  (phi_nac: nacelle position, the
                    compass direction the rotor faces)
-  rotor            the turbine of step 04 works in U_eff = U cos^(p/3) e, so below rated P ~ U_eff^3
+  rotor            the turbine of level 04 works in U_eff = U cos^(p/3) e, so below rated P ~ U_eff^3
                    falls as cos^p e and above rated your pitch loop makes it up; the thrust falls as
                    cos^q e (sources.SupervisedTurbine).  p and q from YOUR fit_cos_exponent on the
                    visible yawed-BEM tables (power and thrust over their aligned values).
                    Simplification: the per-blade, azimuth-dependent loads of yaw (and shear) come in
-                   step 09b.
+                   level 09b.
   controller       YOUR industrial_step or pi_step, sampled every dt_c = 0.5 s (the visible cases'
                    interval) on the measured direction theta and the heading phi_nac, with the
-                   settings of family U's visible cases; between samples the nacelle turns at the
+                   settings of module U's visible cases; between samples the nacelle turns at the
                    commanded rate:  d phi_nac / dt = rate (deg/s).  Selector 0 = manual (the nacelle
                    slider), 1 = industrial, 2 = PI.
   score            YOUR yaw_metrics every 10 s on the last 10 min of (e, rate): the mean power ratio
                    mean(cos^p e), yaw travel, drive starts, time yawing, rms error.
 
-Inputs: the source of steps 04-08 (sources.SupervisedTurbine at its base) and homework.yaw_data's
+Inputs: the source of levels 04-08 (sources.SupervisedTurbine at its base) and homework.yaw_data's
 result.  Units: deg, deg/s, s, m/s.  Packages: numpy.
 """
 
@@ -64,7 +64,7 @@ def sigma_theta(U):
 
 
 class YawControl:
-    """Yaw control on a running turbine (module header).  inner: the step 04-08 source; yd:
+    """Yaw control on a running turbine (module header).  inner: the level 04-08 source; yd:
     homework.yaw_data's result."""
 
     FORWARD = sources.BladeLoads.FORWARD
@@ -82,9 +82,9 @@ class YawControl:
         self.yd = yd
         self.base = layer(inner, sources.SupervisedTurbine)
         if self.base is None:
-            raise ValueError("yaw control needs your whole controller (step 04)")
+            raise ValueError("yaw control needs your whole controller (level 04)")
         td = layer(inner, damping.TowerDamping)
-        self.others = [td.twin_base] if td is not None else []     # step 08's twin: same wind, same heading
+        self.others = [td.twin_base] if td is not None else []     # level 08's twin: same wind, same heading
         self.dt_s, self.yaw0 = inner.dt_s, inner.yaw0
         self.p, self.q = float(yd["p"]), float(yd["q"])
         self.ctl0 = int(controller)

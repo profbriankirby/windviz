@@ -1,9 +1,9 @@
 """
-04_start_run_stop.py -- build-up step 04 of the live turbine view: YOUR whole controller (family H,
+04_start_run_stop.py -- level 04 of the live turbine view: YOUR whole controller (module H,
 with your torque law E, pitch controller F and supervisor G inside) starting, running and stopping
 the turbine in turbulent wind, in real time.
 
-Purpose: the fourth layer of the live simulator (windviz.live).  Step 03's stand-ins are gone: the
+Purpose: the fourth layer of the live simulator (windviz.live).  Level 03's stand-ins are gone: the
 pitch is your pitch controller's, and parking is your supervisor's.  The turbine starts parked and
 feathered with the brake on; your supervisor releases the brake, pitches the blades in, connects
 the generator and runs it; in a storm it stops the turbine and restarts it when the wind falls.
@@ -23,8 +23,8 @@ Sec. 7; Burton et al. 2011, Wind Energy Handbook, Ch. 8):
                  (rotor-averaged turbulence of the capstone cases, IEC class B: sigma_1 = 0.14 (0.75
                  U_mean + 5.6 m/s), IEC 61400-1 ed. 3, 6.3.1.3); the mean follows the slider at most
                  at 0.2 m/s per s (a change of the mean wind takes time; gusts are the turbulence)
-Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; families E, F, G
-and H must pass (else the view falls back to step 03 or earlier and says why).  C, T and E add
+Inputs: the parameters below.  PACKAGE: the folder holding your windpower package; modules E, F, G
+and H must pass (else the view falls back to level 03 or earlier and says why).  C, T and E add
 curves to the charts.
 Outputs: a short check run printed below (a start from rest and a storm), then the page at
 http://127.0.0.1:<port>/; Ctrl+C stops it.  A start from rest takes about as long as on a real
@@ -58,16 +58,16 @@ PORT = 8765             # first port to try on this computer (the next free one 
 OPEN_BROWSER = True     # open the page automatically
 
 # ---------------------------------------------------------------------------
-# 1. Build the turbine and find what your homework unlocks
+# 1. Build the turbine and find what your modules unlock
 # ---------------------------------------------------------------------------
 import numpy as np                            # noqa: E402
 from windviz import live                      # noqa: E402
-from windviz.live import steps                # noqa: E402
+from windviz.live import levels                # noqa: E402
 
 # a PACKAGE of None is looked up: WINDPOWER_PATH, then local_packages.json beside this script
-PACKAGE, where = steps.package_for(__file__, PACKAGE)
+PACKAGE, where = levels.package_for(__file__, PACKAGE)
 
-print("Step 04: your whole controller (H: torque E, pitch F, supervisor G) starting, running and stopping the turbine.")
+print("Level 04: your whole controller (H: torque E, pitch F, supervisor G) starting, running and stopping the turbine.")
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(TURBINE, PACKAGE)
 print("Turbine: %s -- rotor diameter %.1f m, hub height %.1f m." % (d["title"], 2 * sc["R_m"], d["hub_height_m"]))
@@ -76,7 +76,7 @@ print("Families passing in your package: %s." % (", ".join(caps["passed"]) or "n
 # ---------------------------------------------------------------------------
 # 2. Your controller in the course plant
 # ---------------------------------------------------------------------------
-src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, step=4,
+src, xy, more, label = live.make_source(d, sc, caps, PACKAGE, U=U0 or 10.0, yaw_deg=NACELLE_DEG, level=4,
                                         log=lambda s: print(s[0].upper() + s[1:] + " ..."))
 for n in notes + more:
     print("Note:", n)
@@ -138,7 +138,7 @@ if isinstance(src, live.sources.SupervisedTurbine):
               "opens running, Reset returns to parked." % (U_start, "%.0f" % t_on if t_on else "never"))
     print("Showing: %s.  Try a storm with the mean-wind slider." % label)
 else:
-    print("Showing: %s (families E, F, G and H are needed for the whole controller)." % label)
+    print("Showing: %s (modules E, F, G and H are needed for the whole controller)." % label)
 
 # ---------------------------------------------------------------------------
 # 3. Serve the live view
@@ -148,4 +148,4 @@ def ready(url):
 
 
 live.serve(sc, caps, src, xy, label, speed=SPEED, port=PORT, open_browser=OPEN_BROWSER, ready=ready)
-print("Stopped.  Next: step 05, the signal menu for everything so far.")
+print("Stopped.  Next: level 05, the signal menu for everything so far.")
