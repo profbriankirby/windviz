@@ -38,7 +38,11 @@ CAPABILITIES = [
             "the power lost to yaw error (your cos^p fit), your running yaw score", ["U"], True),
     ("ipc", "individual pitch control: wind shear over the rotor, each blade's root moment, your Coleman "
             "transforms and IPC controller pitching each blade", ["S"], True),
-    ("fatigue_cost", "running fatigue damage and cost", ["Q", "AA"], False),
+    ("fatigue_life", "the running fatigue life: your rainflow DELs of the tower base and blade root, the weld's "
+                     "damage rate against the design life (Miner), the design life used, a projection from the "
+                     "wind bins visited", ["I", "Q"], True),
+    ("cost", "the cost of energy: your turbine cost, annual energy and LCOE, the energy made and its worth, "
+             "the fatigue cost per MWh", ["AA"], False),
     ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),
 ]
 

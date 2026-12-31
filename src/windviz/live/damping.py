@@ -38,12 +38,19 @@ module R and turbine_dynamics step 10h):
                    speed feels the tower rocking, which is what the notch keeps from your
                    speed controller
   twin             a second, independent copy of the whole turbine (your controller, loads and
-                   Newmark, levels 04-07b) with no dampers and no notch, given the same wind
+                   Newmark, levels 04-07b) with no dampers but the SAME notch (switched with the
+                   damped turbine's, its own filter state), given the same wind
                    (the same turbulence record, mean wind and sliders, in step): its tower motion,
                    pitch and power are drawn in gray beside the damped turbine's
   comparison       every 10 s YOUR dynamic_amplification (module Q) of the last 10 minutes of the
                    two turbines' tower-base moments (m = 4): the ratio DEL(damped) / DEL(twin),
-                   fore-aft (M_dyn of level 07b) and side-side (k_ss x_ss H)
+                   fore-aft (M_dyn of level 07b) and side-side (k_ss x_ss H).  Both turbines
+                   have the notch, so the ratio is the dampers' alone (checked 2026-12-30: with
+                   the dampers off the two are identical).  The notch has its own cost: in IEC
+                   class B turbulence at 14 m/s on the IEA 15-MW it cuts the base-moment power
+                   18 % near the tower frequency but its phase lag weakens the pitch loop below
+                   it (+39 % at 0.05-0.12 Hz), a net +8 % fore-aft DEL (switch it off on both
+                   turbines to see it)
   expected damping zeta_fa = structural + YOUR aero_damping + the target zeta_add,fa while the
                    damper acts (pitch above its on-pitch); zeta_ss = structural +
                    zeta_add,ss while generating
@@ -87,13 +94,23 @@ def twin_of(src):
 
 class _Coupling:
     """The twin's hook (sources.SupervisedTurbine): the rotor in the wind relative to its own tower
-    top, no dampers, no notch."""
+    top, no dampers, and the damped turbine's notch (the same switch, YOUR notch_step, its own
+    filter state), so the twin differs from the damped turbine only by the dampers."""
 
-    def __init__(self, td):
+    def __init__(self, td, owner=None):
         self.td, self.dbeta_deg, self.dQ_Nm = td, 0.0, 0.0
+        self.owner, self.nstate = owner, None                          # owner: the TowerDamping layer
 
     def measure_speed(self, Om):
-        return Om
+        """The rotor speed (rad/s) the twin's controller is given: through YOUR notch_step when the
+        damped turbine's notch is on (same filter, same frequency, its own state)."""
+        o = self.owner
+        if o is None or o.notch_on < 0.5:
+            self.nstate = None
+            return Om
+        out, self.nstate = o.Rf.notch_step(self.nstate, float(Om), o.dt_s, o.dd["omega_notch"])
+        y = float(out["y"])
+        return y if math.isfinite(y) else Om
 
     def rotor_wind(self, U):
         v = self.td.v
@@ -127,7 +144,7 @@ class TowerDamping:
              "min": 0.0, "max": 10.0, "step": 0.5, "value": 100 * self.zfa},
             {"key": "zss", "label": "side-side damper (generator torque): target added damping (0 = off)", "unit": "%",
              "min": 0.0, "max": 10.0, "step": 0.5, "value": 100 * self.zss},
-            {"key": "notch", "label": "notch filter on the rotor speed your controller sees (1 on, 0 off)", "unit": "",
+            {"key": "notch", "label": "notch filter on the rotor speed your controller sees, both turbines (1 on, 0 off)", "unit": "",
              "min": 0.0, "max": 1.0, "step": 1.0, "value": self.notch_on}]
         # the pitch loop's natural frequency w_n (rad/s), both turbines: your controller_params again
         # (make_source's remake_controller); a fast loop feeds the fore-aft mode (module header)
@@ -218,7 +235,7 @@ class TowerDamping:
         self.td.coupled = self.twin_td.coupled = True
         self.td.wave = self.twin_td.wave = self.sea                    # one sea for both (None on land)
         self.base.hook = self                                          # dampers, notch, coupling
-        self.twin_base.hook = _Coupling(self.twin_td)                  # coupling only
+        self.twin_base.hook = _Coupling(self.twin_td, self)            # coupling and the same notch
         self.reset_damping()
 
     # attribute handling as in sources.BladeLoads: the inner source does the simulating
@@ -313,6 +330,8 @@ class TowerDamping:
 
     def reset_damping(self):
         self.sfa = self.sss = self.nstate = None                       # your step functions' states
+        if isinstance(getattr(self.twin_base, "hook", None), _Coupling):
+            self.twin_base.hook.nstate = None                          # the twin's notch state
         self.dbeta_deg = self.dQ_Nm = 0.0                               # the hook's increments
         self.Om_meas = None
         self.beta_prev = self.beta_prev_twin = None

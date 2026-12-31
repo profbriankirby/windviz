@@ -128,7 +128,8 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
             out = (wrapped, out[1], out[2], out[3].replace(", vibrating (level 07b)",
                                                            ", vibrating, with active tower damping (level 08)"))
     # level 09: yaw control (your U) on whatever turbine is below (levels 04-08)
-    if top_all >= 9 and "yaw" in caps["on"] and out[0].package_path is not None:
+    # (a level above 09b, e.g. 10 on BASE_LEVEL 8, stacks 09 and 09b only when base_level reaches them)
+    if top_all >= 9 and (top_all < 10 or lim >= 9) and "yaw" in caps["on"] and out[0].package_path is not None:
         if layer(out[0], sources.SupervisedTurbine) is None:
             out[2].append("yaw control needs your whole controller (level 04): no yaw control")
         else:
@@ -144,7 +145,7 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                        re.sub(r" ?\(level 0[0-9]b?\)$", "", out[3]) + ", with your yaw control (level 09)")
                 out[0].package_path = pkg_path
     # level 09b: individual pitch control (your S) on the turbine with blade loads (levels 05-09)
-    if top_all >= 9.5 and "ipc" in caps["on"] and out[0].package_path is not None:
+    if top_all >= 9.5 and (top_all < 10 or lim >= 9.5) and "ipc" in caps["on"] and out[0].package_path is not None:
         if layer(out[0], sources.SupervisedTurbine) is None or layer(out[0], sources.BladeLoads) is None:
             out[2].append("individual pitch control needs your whole controller (level 04) and blade loads "
                           "(level 05): no individual pitch control")
@@ -161,6 +162,22 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                 out = (_ipc.IndividualPitch(out[0], idata, d["hub_height_m"]), out[1], out[2],
                        re.sub(r" ?\(level 0[0-9]b?\)$", "", out[3])
                        + ", with your individual pitch control (level 09b)")
+                out[0].package_path = pkg_path
+    # level 10: the running fatigue life (your I and Q) on the vibrating turbine (levels 07b-09b)
+    if top_all >= 10 and "fatigue_life" in caps["on"] and out[0].package_path is not None:
+        if layer(out[0], _dyn.TurbineDynamics) is None:
+            out[2].append("the running fatigue life needs the vibrating turbine (level 07b): no fatigue life")
+        else:
+            from windviz.live import fatigue as _fat
+            (log or (lambda s: None))("preparing the running fatigue life: your fatigue_del and rayleigh_bins "
+                                      "(module I) and lifetime_recheck (module Q), checked once")
+            fd, why = homework.fatigue_data(out[0].package_path, d["name"])
+            if fd is None:
+                out[2].append(why + ": no fatigue life")
+            else:
+                pkg_path = out[0].package_path
+                out = (_fat.FatigueLife(out[0], fd), out[1], out[2],
+                       re.sub(r" ?\(level 0[0-9]b?\)$", "", out[3]) + ", with its running fatigue life (level 10)")
                 out[0].package_path = pkg_path
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
@@ -467,6 +484,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     from windviz.live import ipc as _ipc
     if layer(src, _ipc.IndividualPitch):       # level 09b: each blade's moment and pitch
         order = ("M1", "M_tilt", "M_yaw", "db1", "amp_1P", "DEL_1", "U", "pitch")
+    from windviz.live import fatigue as _fat
+    if layer(src, _fat.FatigueLife):          # level 10: the fatigue life the loads cost
+        order = ("U", "power_MW", "M_base_dyn", "D_fa", "used_h", "DEL_fa10", "life_proj", "DEL_root10")
     first = [k for k in order if k in src.channels]
 
     def setup():

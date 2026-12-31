@@ -1253,3 +1253,109 @@ def test_ipc_data_reads_visible_settings(tmp_path):
     (pkg / "ipc.py").write_text("def coleman(f, p):\n    return {}\n")
     idata, why = homework.ipc_data(str(pkg), "NREL5MW")
     assert idata is None and "module S" in why
+
+
+# ---------------------------------------------------------------------------
+# Level 10: the running fatigue life (toy module-I and module-Q functions)
+# ---------------------------------------------------------------------------
+TOY_I_FATIGUE = '''
+import math
+def rayleigh_bins(edges_m_s, V_ave_m_s):
+    F = lambda v: 1.0 - math.exp(-math.pi / 4.0 * (v / V_ave_m_s) ** 2)
+    return {"p": [F(b) - F(a) for a, b in zip(edges_m_s[:-1], edges_m_s[1:])]}
+def fatigue_del(histories, repeats, m, n_eq):
+    # toy: every history is one full cycle of its range, repeated
+    s = sum(r * (max(h) - min(h)) ** m for h, r in zip(histories, repeats))
+    return {"DEL": [(s / n_eq) ** (1.0 / m)], "cycles": [sum(repeats)]}
+'''
+TOY_Q_FATIGUE = '''
+def lifetime_recheck(DEL_bins_Nm, probs, n_eq_10min, life_years, W_m3, dsigma_C_Pa, m, gamma_F, gamma_M):
+    n_win = life_years * 365.25 * 24 * 6
+    D = 0.0
+    for dl, p in zip(DEL_bins_Nm, probs):
+        S = gamma_F * dl / W_m3
+        N = 2e6 * (dsigma_C_Pa / (gamma_M * S)) ** m
+        D += p * n_win * n_eq_10min / N
+    return {"damage": D, "life_years": life_years / D if D > 0 else float("inf")}
+'''
+
+
+def _fatigue_chain(fd):
+    """A stand-in for the vibrating turbine (a dynamics.TurbineDynamics shell whose base moment swings
+    by +/- 10 MN m at 0.25 Hz in a steady 12 m/s), wrapped by the fatigue layer."""
+    from windviz.live import dynamics, fatigue
+    td = dynamics.TurbineDynamics.__new__(dynamics.TurbineDynamics)
+    td.__dict__.update({"inner": None, "x": [0.0, 0.0], "k_modal": [1.0, 0.0], "H": 100.0, "Mdyn": 0.0})
+
+    class Plant:
+        dt_s, yaw0 = 0.05, 225.0
+        channels = {"U": {"label": "wind", "unit": "m/s"}, "M_root_dyn": {"label": "root", "unit": "MN m"}}
+        inputs = []
+
+        def __init__(self):
+            self.__dict__["inner"] = td
+            self.t = 0.0
+
+        def step(self):
+            self.t += self.dt_s
+            td.Mdyn = 1.0e7 * math.sin(2 * math.pi * 0.25 * self.t)
+            return {"values": {"U": 12.0, "M_root_dyn": 5.0 + math.sin(2 * math.pi * 0.7 * self.t)}}
+
+        def set(self, k, v):
+            pass
+
+        def reset(self):
+            pass
+
+        def reset_dyn(self):
+            pass
+    return fatigue.FatigueLife(Plant(), fd)
+
+
+def test_fatigue_life_counts_damage_and_files_the_bin(tmp_path):
+    """Level 10 with toy I and Q functions: the running damage rate is your lifetime_recheck of your
+    fatigue_del's DEL; a completed 10-minute window lands in the 11-13 m/s bin; life used = D x time."""
+    from windviz.live import homework
+    pkg = _package_h(tmp_path, TOY_H)
+    (pkg / "design_loads.py").write_text(TOY_I_FATIGUE)
+    (pkg / "forced_response.py").write_text(TOY_Q_FATIGUE)
+    fd, why = homework.fatigue_data(str(pkg), "NREL5MW")
+    assert fd is not None, why
+    assert fd["m_weld"] == 3.0 and fd["n_eq_10min"] == 600.0 and fd["m_blade"] == 10.0
+    assert len(fd["p_bins"]) == len(fd["edges_m_s"]) - 1
+    fl = _fatigue_chain(fd)
+    for _ in range(int(660.0 / fl.dt_s)):
+        v = fl.step()["values"]
+    # expected damage rate from the toy rules: one cycle of range 2e7 N m in a history of T seconds
+    T = fl.WINDOW_S
+    dl = ((2.0e7) ** 3 / (fd["n_eq_10min"] * T / 600.0)) ** (1.0 / 3.0)
+    S = fd["gamma_F"] * dl / fd["W_m3"]
+    D = fd["life_years"] * 365.25 * 24 * 6 * fd["n_eq_10min"] / (2e6 * (fd["dsigma_C_Pa"] / (fd["gamma_M"] * S)) ** 3)
+    assert v["D_fa"] == pytest.approx(D, rel=0.02)
+    assert v["D_ss"] == 0.0                                # no side-side sway in the stand-in
+    assert v["DEL_fa10"] == pytest.approx(dl / 1e6, rel=0.02)
+    j = next(k for k in range(len(fd["edges_m_s"]) - 1) if fd["edges_m_s"][k] <= 12.0 < fd["edges_m_s"][k + 1])
+    assert sorted(fl.bins) == [j]
+    assert v["coverage"] == pytest.approx(100 * fd["p_bins"][j], rel=1e-6)
+    assert v["life_proj"] > 0.0 and v["DEL_root_life"] > 0.0
+    # life used grows once the estimate exists (the toy counts one cycle per history, so its early,
+    # shorter histories give a larger D than the full window)
+    assert 0.0 < v["used_h"] < 3.0 * D * v["run_h"]
+    fl.set("V_ave", 7.0)                                 # a calmer site: less time in the 12 m/s bin
+    assert fl.vals["coverage"] < v["coverage"]
+
+
+def test_fatigue_life_survives_a_failing_function(tmp_path):
+    """A fatigue_del that raises: the layer keeps running, the readouts stay at zero, the error is kept."""
+    from windviz.live import homework
+    pkg = _package_h(tmp_path, TOY_H)
+    (pkg / "design_loads.py").write_text(TOY_I_FATIGUE)
+    (pkg / "forced_response.py").write_text(TOY_Q_FATIGUE)
+    fd, why = homework.fatigue_data(str(pkg), "NREL5MW")
+    assert fd is not None, why
+    fd = dict(fd, fatigue_del=lambda **kw: 1 / 0)
+    fl = _fatigue_chain(fd)
+    for _ in range(int(120.0 / fl.dt_s)):
+        v = fl.step()["values"]
+    assert v["D_fa"] == 0.0 and fl.errors and "ZeroDivisionError" in fl.errors[0]
+    json.dumps(v)

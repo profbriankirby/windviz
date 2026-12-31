@@ -935,3 +935,67 @@ def ipc_data(pkg, turbine):
                 "n_eq_per_s": float(l1p["n_eq"]) / (float(l1p["t_s"][-1]) - float(l1p["t_s"][0]) + float(ctl["dt_s"]))}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your module-S functions failed (%s: %s)" % (type(e).__name__, e)
+
+
+def fatigue_data(pkg, turbine):
+    """Level 10: what the running fatigue life needs, from YOUR module-I and module-Q functions and
+    the public visible cases of this turbine (no course solution: your functions count the cycles
+    and sum the damage).
+
+      your functions  fatigue_del (I: rainflow count and damage-equivalent load of a history),
+                      rayleigh_bins (I: probability of each wind bin at the site's mean wind),
+                      lifetime_recheck (Q: Miner damage of the welded tower-base section over the
+                      design life from the DEL of each wind bin); each checked once here
+      settings        from Q's visible lifetime_recheck case of this turbine: section modulus W,
+                      detail category dsigma_C, S-N slope m, partial factors, design life and the
+                      600 equivalent cycles per 10 minutes; from I's visible cases: the wind bins
+                      (edges), the site's mean wind V_ave and the blade's S-N slope (m = 10)
+    Returns ({"fatigue_del", "rayleigh_bins", "lifetime_recheck", "W_m3", "dsigma_C_Pa", "m_weld",
+    "gamma_F", "gamma_M", "life_years", "n_eq_10min", "edges_m_s", "V_ave_m_s", "m_blade",
+    "p_bins"}, None) or (None, why)."""
+    try:
+        who = {"NREL5MW": "NREL 5-MW", "IEA15MW": "IEA 15-MW"}.get(turbine)
+        if who is None:
+            return None, "the running fatigue life needs a published turbine"
+        I, Q = _module(pkg, "I"), _module(pkg, "Q")
+        if I is None or any(not callable(getattr(I, f, None)) for f in ("fatigue_del", "rayleigh_bins")):
+            return None, "no fatigue_del, rayleigh_bins (module I) in your windpower folder"
+        if Q is None or not callable(getattr(Q, "lifetime_recheck", None)):
+            return None, "no lifetime_recheck (module Q) in your windpower folder"
+        from windviz import cases
+
+        def first(letter, fn, need_who=True):
+            for v in cases.families()[letter]["versions"]:
+                for c in cases.visible(v):
+                    if c["function"] == fn and (not need_who or who in c.get("name", "")):
+                        return c["inputs"]
+            return None
+        lr, rb = first("Q", "lifetime_recheck"), first("I", "rayleigh_bins")
+        fd = None
+        for v in cases.families()["I"]["versions"]:
+            for c in cases.visible(v):
+                if c["function"] == "fatigue_del" and who in c.get("name", ""):
+                    fd = c["inputs"]
+        if lr is None or rb is None or fd is None:
+            return None, "the visible cases of modules I and Q have no %s" % who
+        out = {"fatigue_del": I.fatigue_del, "rayleigh_bins": I.rayleigh_bins, "lifetime_recheck": Q.lifetime_recheck,
+               "W_m3": float(lr["W_m3"]), "dsigma_C_Pa": float(lr["dsigma_C_Pa"]), "m_weld": float(lr["m"]),
+               "gamma_F": float(lr["gamma_F"]), "gamma_M": float(lr["gamma_M"]), "life_years": float(lr["life_years"]),
+               "n_eq_10min": float(lr["n_eq_10min"]), "edges_m_s": [float(x) for x in rb["edges_m_s"]],
+               "V_ave_m_s": float(rb["V_ave_m_s"]), "m_blade": float(fd["m"])}
+        # small checks: the ASTM E1049 history, the bins, one damage sum
+        r = I.fatigue_del(histories=[[-2.0, 1.0, -3.0, 5.0, -1.0, 3.0, -4.0, 4.0, -2.0]], repeats=[1.0], m=3.0, n_eq=1.0)
+        if not math.isfinite(float(np.ravel(r["DEL"])[0])):
+            return None, "your fatigue_del returned %r" % r
+        p = [float(x) for x in np.ravel(I.rayleigh_bins(edges_m_s=out["edges_m_s"], V_ave_m_s=out["V_ave_m_s"])["p"])]
+        if len(p) != len(out["edges_m_s"]) - 1 or not all(math.isfinite(x) and x >= 0.0 for x in p):
+            return None, "your rayleigh_bins returned %r" % p
+        out["p_bins"] = p
+        d = Q.lifetime_recheck(DEL_bins_Nm=[1.0e7], probs=[1.0], n_eq_10min=out["n_eq_10min"], life_years=out["life_years"],
+                               W_m3=out["W_m3"], dsigma_C_Pa=out["dsigma_C_Pa"], m=out["m_weld"],
+                               gamma_F=out["gamma_F"], gamma_M=out["gamma_M"])
+        if not math.isfinite(float(np.ravel(d["damage"])[0])):
+            return None, "your lifetime_recheck returned %r" % d
+        return out, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your module-I or module-Q functions failed (%s: %s)" % (type(e).__name__, e)

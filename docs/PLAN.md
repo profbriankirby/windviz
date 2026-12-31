@@ -36,6 +36,7 @@
 | 9s | The levels move into windviz as `levels/` (user, 2026-12-25: "put steps in windviz, one windviz"); one windviz, no per-step releases; the course block diagram highlights what each level adds and links to it. Plan: section 'Steps in windviz and the course map' below | A step script and the windviz it drives change together, so one repository keeps them matched; one clone, one README, one set of links for students |
 | 9t | Demonstration movies are Python (user, 2026-12-25): stylized, preset cases recorded as MP4 are made by `windviz.demo` in matplotlib, not by screen-capturing the live page.  The physics is shared (the same windviz.live sources, stepped without a browser); only the drawing is Python, and most of it exists (windviz.structure.turbine_movie, windviz.movie).  The live page stays the interactive explorer; a real-time browser recorder is optional and later.  Plan: section 'Demonstration movies (windviz.demo)' | Python gives a scripted timeline, side-by-side cases, whole-run knowledge (fixed axes, annotations ahead of events, slow motion), the course's axis-label typesetting, and scripts the user can edit; capturing the page would save only the turbine and inset drawings and still need a layout, presets and a timeline built into the page |
 | 9u | Level 09 is split (user, 2026-12-25): 09 YAW CONTROL (module U, capability yaw) and 09b INDIVIDUAL PITCH CONTROL (module S, capability ipc), as 07 / 07b.  Plan: section 'Levels 09 and 09b' | Yaw plays out over minutes (watch at 30-60 x), individual pitch once per revolution (watch at 1 x); each module unlocks its own layer |
+| 9v | Level 10 is split (user, 2026-12-30): 10 FATIGUE LIFE (modules I and Q, capability fatigue_life, module windviz.live.fatigue) and 10b COST OF ENERGY (module AA, capability cost, not built).  Parts given a life: the welded tower base (EN 1993-1-9 detail, m = 3) and the blade root (m = 10).  The 10-minute DEL pace is accepted (a window takes a few minutes on the clock).  Plan: section 'Levels 10 and 10b' | A DEL needs 10 minutes of history (IEC convention); fatigue counts cycles while cost needs a site and a price, so each module unlocks its own layer |
 
 ## Layout
 
@@ -266,6 +267,58 @@ error, gusts), IPC turns the blade with it, so the angle of attack alpha = phi -
     alpha and M_1 flatten.  The history keeps all 16 stations, so the slider redraws at once.
 - Best at real time (about 80 samples per turn on the 15-MW); faster, the samples thin out but the
   curves still form.  The page keeps its own history (restarted when the simulation is reset).
+
+## Levels 10 and 10b: fatigue life and cost of energy (plan, 2026-12-30; 10 built 2026-12-30, 10b not built)
+
+Level 10 -- the running fatigue life (modules I and Q; capability `fatigue_life`; windviz.live.fatigue,
+class FatigueLife)
+- Base: the vibrating turbine (level 07b) with, by default, the dampers and the undamped twin (level 08;
+  BASE_LEVEL = 8).  Yaw (09) and IPC (09b) are stacked under level 10 only when BASE_LEVEL reaches them.
+- Sampled every 0.2 s: the fore-aft tower-base moment (the flexible tower's, level 07b), the side-side
+  moment k_ss x_ss H, and blade 1's root moment; the twin's two tower moments beside them.
+- Every 30 s of simulated time, from the last 10 minutes (or less, at the start; at least 60 s):
+    DEL          your fatigue_del (module I), n_eq = n_eq_10min x T / 600
+    damage rate  your lifetime_recheck (module Q) with probs = [1]: the design-life damage if this DEL
+                 held for the whole life, so D = 1 uses the 20- (5-MW) or 25-year (15-MW) life exactly
+                 as designed.  Weld: section modulus W (0.743 m^3 5-MW, 3.431 m^3 15-MW), dsigma_C 71 MPa,
+                 m = 3, gamma_F 1, gamma_M 1.35, 600 cycles per 10 min (module Q's visible case)
+    life used    sum of max(D_fa, D_ss) dt, shown beside the time run (h)
+    blade root   DEL with m = 10 (module I's blade slope), shown as a load; no detail category is given,
+                 so no damage
+- Wind bins: each closed 10-minute window is filed by its mean wind into module I's 2-m/s bins (3-25 m/s);
+  a bin's DEL is the Miner mean (mean DEL^m)^(1/m).  Your rayleigh_bins at the site mean wind V_ave
+  (slider; default module I's 10 m/s) gives each bin's share of the year, and your lifetime_recheck sums
+  the design-life damage over the bins visited: the projected life, a lower bound until every bin is
+  visited (the coverage, the share of the year visited, is shown beside it).
+- Charts: damage rate (fore-aft, side-side, the twin's), life used against time run, tower DELs, blade-root
+  DEL, projected life and coverage.  Default chart order: wind, power, base moment, D_fa, life used,
+  DEL_fa, projected life, DEL_root.
+- Crash-proof: each call of your functions is guarded; a failing function leaves the earlier levels
+  running and the page says which function failed (the first three errors are kept).
+- Check run (2026-12-30, IEA 15-MW, 14 m/s, IEC class B turbulence, ice 4.7 %, dampers +5 %, through-U
+  package): 600 s simulated in 13-18 s (35-45 x, model alone).  DEL fore-aft 27.7, side-side 18.8, blade
+  root 16.0 MN m; damage rate fore-aft 1.43 (twin 1.09 before the twin had the notch; 1.39 after), side-side 0.44 (twin 0.55).
+- The notch and the twin (found and decided 2026-12-30): level 08's damped turbine had your notch on its
+  rotor speed (on by default) and the twin none, so 'damped vs twin' included the notch.  At 14 m/s the
+  notch raises the fore-aft DEL 8 % (damage +28 %): it cuts the moment power 18 % near the tower frequency
+  (0.12-0.25 Hz) but its phase lag weakens the pitch loop below it (0.05-0.12 Hz: +39 %).  Decision (user):
+  the twin gets the same notch (damping._Coupling: the same switch and your notch_step, its own filter
+  state), so the comparison of levels 08 and 10 is the dampers' alone; the page's notch switch acts on both.
+  Checked after the change: dampers off, the two turbines identical; the 14 m/s run above gives damage rate
+  fore-aft 1.43 against the twin's 1.39 (the fore-aft damper off resonance: +1 % DEL).  Level 08's scenes
+  unchanged in substance: ice, side-side DEL 0.96 of the twin's; speed, side-side sway 0.048 m against
+  0.159 m (3.3 x); waves, 0.039 m against 0.087 m (side-side DEL 0.52).
+
+Level 10b -- the cost of energy (module AA; capability `cost`; not built)
+- At start-up: your turbine_cost (the turbine's capital cost from its diameter, rating, hub height and
+  rated torque), your aep at a site (He Dreiht's climate for the 15-MW, Horns Rev 1's for the 5-MW, from
+  module AA's visible cases) and your plant_lcoe for one turbine.
+- While it runs: the energy made and its worth at that LCOE; the fatigue cost of the same minutes, the
+  design life used times the cost of the part that wears (tower, blades): fatigue cost per MWh.  A
+  'damage x part cost' rate is a common simplification in economic control studies, not a standard: the
+  page says so.
+- Inset 'cost': the turbine's cost by component (your turbine_cost), LCOE at P50 and P90 with your
+  uncertainty tornado.
 
 ## Demonstration movies (windviz.demo) (plan, 2026-12-25; not built)
 
