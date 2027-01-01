@@ -60,12 +60,14 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
 
 
 def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, level=None,
-                sheet_changes=None, base_level=None):
+                sheet_changes=None, base_level=None, cost_site=None):
     """make_source_ (below), remembering your package and families on the source (for serve's
     section inset, which uses your BEM when module T passes).  sheet_changes: None, or
     {"section.key": value} given to homework.turbine_sheet: a what-if on the turbine sheet your
     torque law and controller read (levels 03-08).  base_level (levels 09 on): the highest earlier
-    level stacked under the new layer (e.g. 6: loads but no vibration or twin, for speed); None: all."""
+    level stacked under the new layer (e.g. 6: loads but no vibration or twin, for speed); None: all.
+    cost_site (level 10b): the module-AA version whose site prices the turbine ("farm_AA1" ...
+    "farm_AA5"); None: He Dreiht (AA5) for the IEA 15-MW, Kelmarsh (AA1) for the NREL 5-MW."""
     top_all = 99 if level is None else float(level)
     lim = top_all if base_level is None else min(top_all, float(base_level))
     out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, None if lim >= 99 else lim, sheet_changes)
@@ -179,6 +181,20 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                 out = (_fat.FatigueLife(out[0], fd), out[1], out[2],
                        re.sub(r" ?\(level 0[0-9]b?\)$", "", out[3]) + ", with its running fatigue life (level 10)")
                 out[0].package_path = pkg_path
+    # level 10b: the cost of energy (your AA), on the fatigue life (level 10) when it is there
+    if top_all >= 10.5 and "cost" in caps["on"] and out[0].package_path is not None:
+        from windviz.live import costs as _cost
+        (log or (lambda s: None))("preparing the cost of energy: your turbine_cost, power_curve, aep, plant_lcoe "
+                                  "and uncertainty (module AA), called once")
+        cd, why = homework.cost_data(out[0].package_path, d["name"], site=cost_site)
+        if cd is None:
+            out[2].append(why + ": no cost of energy")
+        else:
+            pkg_path = out[0].package_path
+            out = (_cost.CostOfEnergy(out[0], cd), out[1], out[2],
+                   re.sub(r" ?\(level 0[0-9]b?\)$", "", out[3]).replace(" (level 10)", "")
+                   + ", priced by your cost of energy (level 10b)")
+            out[0].package_path = pkg_path
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
@@ -487,6 +503,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     from windviz.live import fatigue as _fat
     if layer(src, _fat.FatigueLife):          # level 10: the fatigue life the loads cost
         order = ("U", "power_MW", "M_base_dyn", "D_fa", "used_h", "DEL_fa10", "life_proj", "DEL_root10")
+    from windviz.live import costs as _cost
+    if layer(src, _cost.CostOfEnergy):         # level 10b: what the energy is worth and the fatigue costs
+        order = ("U", "power_MW", "E_MWh", "worth_k", "D_fa", "used_h", "fat_per_MWh", "fat_usd")
     first = [k for k in order if k in src.channels]
 
     def setup():
@@ -498,6 +517,7 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
                 "tower": (dict(src.tower_setup(), z_hub_m=homework.support_hub_height(getattr(src, "turbine_name", None)))
                           if layer(src, sources.SupportLoads) else None),
                 "campbell": getattr(src, "campbell", None),
+                "cost": layer(src, _cost.CostOfEnergy).cost_setup() if layer(src, _cost.CostOfEnergy) else None,
                 "ipc": layer(src, _ipc.IndividualPitch).ipc_setup() if layer(src, _ipc.IndividualPitch) else None,
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)

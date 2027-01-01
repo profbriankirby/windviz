@@ -1359,3 +1359,110 @@ def test_fatigue_life_survives_a_failing_function(tmp_path):
         v = fl.step()["values"]
     assert v["D_fa"] == 0.0 and fl.errors and "ZeroDivisionError" in fl.errors[0]
     json.dumps(v)
+
+
+# ---------------------------------------------------------------------------
+# Level 10b: the cost of energy (toy module-AA functions)
+# ---------------------------------------------------------------------------
+TOY_AA = '''
+import math
+def turbine_cost(D_m, P_kW, H_m, Q_Nm, n_blades, direct_drive, factor):
+    cost = [1.0e5 * factor] * 19
+    cost[16] = 2.0e5 * factor                              # the tower
+    mass = [1.0e3] * 19
+    return {"mass_kg": mass, "cost_usd": cost, "rotor_usd": sum(cost[:4]), "nacelle_usd": sum(cost[4:16]) + sum(cost[17:]),
+            "tower_usd": cost[16], "turbine_usd": sum(cost)}
+def power_curve(U_m_s, D_m, P_kW, Cp, eta, U_in_m_s, U_out_m_s, rho):
+    P = [min(0.5 * rho * math.pi * D_m ** 2 / 4 * Cp * eta * u ** 3 / 1e3, P_kW) if U_in_m_s <= u < U_out_m_s else 0.0
+         for u in U_m_s]
+    return {"P_kW": P}
+def aep(power_U_m_s, power_kW, rose_f, rose_A, rose_k, H_m, H_ref_m, alpha, wake_loss, other_loss, du_m_s):
+    gross = 8766.0 * 0.4 * max(power_kW) / 1e3             # toy: capacity factor 0.4
+    net = gross * (1 - wake_loss) * (1 - other_loss)
+    return {"gross_MWh": gross, "net_MWh": net, "CF": net / (8766.0 * max(power_kW) / 1e3)}
+def plant_lcoe(N, P_kW, turbine_usd, bos_per_kW, soft_per_kW, cable_m, cable_usd_per_m, area_km2, area_usd_per_km2,
+               fcr, opex_per_kW_yr, net_MWh_per_turbine):
+    capex = N * (turbine_usd + (bos_per_kW + soft_per_kW) * P_kW) + cable_m * cable_usd_per_m + area_km2 * area_usd_per_km2
+    annual = fcr * capex + opex_per_kW_yr * P_kW * N
+    return {"capex_usd": capex, "capex_per_kW": capex / (N * P_kW), "annual_cost_usd": annual,
+            "lcoe_usd_MWh": annual / (N * net_MWh_per_turbine)}
+def uncertainty(net_MWh, sigmas, capex_usd, fcr, opex_usd_yr, delta):
+    s = math.sqrt(sum(x * x for x in sigmas))
+    E90 = net_MWh * (1 - 1.282 * s)
+    L = lambda c, f, o, e: (f * c + o) / e
+    lo = [L(capex_usd * (1 - delta), fcr, opex_usd_yr, net_MWh), L(capex_usd, fcr * (1 - delta), opex_usd_yr, net_MWh),
+          L(capex_usd, fcr, opex_usd_yr * (1 - delta), net_MWh), L(capex_usd, fcr, opex_usd_yr, net_MWh * (1 - delta))]
+    hi = [L(capex_usd * (1 + delta), fcr, opex_usd_yr, net_MWh), L(capex_usd, fcr * (1 + delta), opex_usd_yr, net_MWh),
+          L(capex_usd, fcr, opex_usd_yr * (1 + delta), net_MWh), L(capex_usd, fcr, opex_usd_yr, net_MWh * (1 + delta))]
+    return {"sigma": s, "P90_MWh": E90, "lcoe_P50": L(capex_usd, fcr, opex_usd_yr, net_MWh),
+            "lcoe_P90": L(capex_usd, fcr, opex_usd_yr, E90), "tornado_low": lo, "tornado_high": hi}
+'''
+
+
+def test_cost_of_energy_prices_the_energy_and_the_fatigue(tmp_path):
+    """Level 10b with toy AA functions on the level-10 stand-in: the LCOE is your plant_lcoe's, the
+    energy made is sum P dt, the fatigue cost is tower cost x design life used / design life, and the
+    per-MWh figure divides the two; the inset data are plain JSON."""
+    from windviz.live import costs, homework
+    pkg = _package_h(tmp_path, TOY_H)
+    (pkg / "design_loads.py").write_text(TOY_I_FATIGUE)
+    (pkg / "forced_response.py").write_text(TOY_Q_FATIGUE)
+    (pkg / "economics.py").write_text(TOY_AA)
+    fd, why = homework.fatigue_data(str(pkg), "NREL5MW")
+    assert fd is not None, why
+    cd, why = homework.cost_data(str(pkg), "NREL5MW")
+    assert cd is not None, why
+    assert cd["site"] == "farm_AA1" and cd["D_m"] == pytest.approx(126.0) and cd["life_years"] == 20.0
+    assert cd["lcoe_usd_MWh"] == pytest.approx(cd["lcoe_P50"], rel=1e-9)   # N = 1: the two definitions agree
+    assert cd["lcoe_P90"] > cd["lcoe_P50"] and len(cd["tornado_low"]) == 4
+    fl = _fatigue_chain(fd)
+    orig = fl.inner.step
+
+    def with_power():                                        # the stand-in makes a steady 3 MW
+        st = orig()
+        st["values"]["power_MW"] = 3.0
+        return st
+    fl.inner.step = with_power
+    co = costs.CostOfEnergy(fl, cd)
+    for _ in range(int(660.0 / co.dt_s)):
+        v = co.step()["values"]
+    t_h = 660.0 / 3600.0
+    assert v["E_MWh"] == pytest.approx(3.0 * t_h, rel=1e-3)
+    assert v["worth_k"] == pytest.approx(v["E_MWh"] * cd["lcoe_P50"] / 1e3, rel=1e-9)
+    life_h = 20.0 * 365.25 * 24.0
+    assert v["used_h"] > 0.0
+    assert v["fat_usd"] == pytest.approx(cd["tower_usd"] * v["used_h"] / life_h, rel=1e-9)
+    assert v["fat_per_MWh"] == pytest.approx(v["fat_usd"] / v["E_MWh"], rel=1e-9)
+    assert co.c_design == pytest.approx(cd["tower_usd"] / (20.0 * cd["net_MWh"]), rel=1e-9)
+    assert co.channels["fat_per_MWh"]["ref"]["value"] == pytest.approx(co.c_design)
+    json.dumps(co.cost_setup())
+    co.reset_dyn()
+    assert co.E == 0.0
+
+
+def test_cost_of_energy_without_fatigue_and_with_a_failing_function(tmp_path):
+    """Below level 10 the cost layer shows only the energy and its worth; an AA function that raises
+    leaves cost_data empty with the reason (the view then falls back to level 10)."""
+    from windviz.live import costs, homework
+    pkg = _package_h(tmp_path, TOY_H)
+    (pkg / "economics.py").write_text(TOY_AA.replace("    gross = 8766.0", "    1 / 0\n    gross = 8766.0"))
+    cd, why = homework.cost_data(str(pkg), "IEA15MW")
+    assert cd is None and "ZeroDivisionError" in why
+    (pkg / "economics.py").write_text(TOY_AA)
+    cd, why = homework.cost_data(str(pkg), "IEA15MW")
+    assert cd is not None, why
+    assert cd["own_case"] and cd["site"] == "farm_AA5" and cd["D_m"] == pytest.approx(240.0)
+
+    class Plain:
+        dt_s, yaw0 = 0.1, 225.0
+        channels = {"power_MW": {"label": "power", "unit": "MW"}}
+        inputs = []
+
+        def step(self):
+            return {"values": {"power_MW": 10.0}}
+    co = costs.CostOfEnergy(Plain(), cd)
+    for _ in range(36):
+        v = co.step()["values"]
+    assert "fat_per_MWh" not in co.channels and "fat_usd" not in v
+    assert v["E_MWh"] == pytest.approx(10.0 * 3.6 / 3600.0)
+    assert co.cost_setup()["fatigue"] is False

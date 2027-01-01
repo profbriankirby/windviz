@@ -405,13 +405,14 @@ function sizeInset() {
   // height axes line up, clear of the turbine in the middle.  The selector sits under the right one.
   const ins = $('inset'), ins2 = $('inset2');
   const bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower) || (insetMode === 'campbell' && setup.campbell)
-                            || (insetMode === 'ipc' && setup.ipc)));
+                            || (insetMode === 'ipc' && setup.ipc) || (insetMode === 'cost' && setup.cost)));
+  const costv = !!(bend && insetMode === 'cost');
   const ipcv = !!(bend && insetMode === 'ipc');
   // height: at most 330 px, and short enough to stay below the readout at the top left
-  const up = 104, w = (bend && insetMode === 'campbell') ? 300 : 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
+  const up = 104, w = (bend && insetMode === 'campbell') ? 300 : costv ? 260 : 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
   ins.style.width = Math.round(w * K) + 'px'; ins.style.height = Math.round(h * K) + 'px';
   ins.style.bottom = Math.round(up * K) + 'px';
-  ins2.style.width = Math.round((ipcv ? 205 : 175) * K) + 'px'; ins2.style.height = Math.round(h * K) + 'px';
+  ins2.style.width = Math.round((ipcv ? 205 : costv ? 215 : 175) * K) + 'px'; ins2.style.height = Math.round(h * K) + 'px';
   // the IPC view's controls: the map's quantity under the left panel, the radius above the right one
   const q = $('ipcq'), rd = $('ipcrad');
   q.hidden = rd.hidden = !ipcv;
@@ -426,10 +427,12 @@ function sizeInset() {
             : insetMode === 'tower' ? 'the tower: bending moment and buckling utilization along its height'
             : insetMode === 'campbell' ? 'the Campbell diagram: natural frequencies against rotor speed, the rotor orders and their crossings'
             : ipcv ? 'blade 1 through one turn: inflow angle, blade angle, angle of attack and root moment against azimuth'
+            : costv ? 'your LCOE at P50 and P90, its tornado (each input +/- delta), and the running fatigue cost per MWh'
             : 'blade 1: spar-cap stress of the downwind face and shear force along the span';
   ins2.title = insetMode === 'tower' ? 'the tower and the rotor-nacelle assembly from the side, deflection exaggerated'
              : insetMode === 'campbell' ? 'each natural frequency at the current rotor speed and its distance to the nearest rotor order'
              : ipcv ? 'the rotor seen from upwind, colored by the chosen quantity; the arrow points to the 1P load center'
+             : costv ? 'the turbine\'s capital cost by component (your turbine_cost)'
              : 'blade 1 pointing down, seen from the side: loads, bent shape, clearance';
 }
 document.querySelectorAll('#insetsel button').forEach((bt) => {
@@ -438,7 +441,7 @@ document.querySelectorAll('#insetsel button').forEach((bt) => {
 function drawInset() {
   // the views on offer: aerodynamics (with the section), bending (level 05), tower (level 06)
   const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower),
-                 campbell: !!(setup && setup.campbell), ipc: !!(setup && setup.ipc) };
+                 campbell: !!(setup && setup.campbell), ipc: !!(setup && setup.ipc), cost: !!(setup && setup.cost) };
   const sel = $('insetsel'), offer = Object.values(have).filter(Boolean).length >= 2;
   sel.hidden = !offer || !last;
   const mode = have[insetMode] ? insetMode : 'aero';
@@ -448,10 +451,12 @@ function drawInset() {
     bt.style.fontSize = 'inherit';
   });
   const two = (mode === 'bend' && last && last.state.bend) ? 'bend' : (mode === 'tower' && last && last.state.tower) ? 'tower'
-            : (mode === 'campbell' && last) ? 'campbell' : (mode === 'ipc' && last && last.state.ipc) ? 'ipc' : '';
+            : (mode === 'campbell' && last) ? 'campbell' : (mode === 'ipc' && last && last.state.ipc) ? 'ipc'
+            : (mode === 'cost' && last) ? 'cost' : '';
   if (two) {
     if ($('inset').dataset.bend !== two) { $('inset').dataset.bend = two; sizeInset(); }
-    return two === 'bend' ? drawBend() : two === 'tower' ? drawTower() : two === 'ipc' ? drawIPC() : drawCampbell();
+    return two === 'bend' ? drawBend() : two === 'tower' ? drawTower() : two === 'ipc' ? drawIPC()
+         : two === 'cost' ? drawCost() : drawCampbell();
   }
   if ($('inset').dataset.bend) { delete $('inset').dataset.bend; sizeInset(); }
   $('ipcq').hidden = $('ipcrad').hidden = true;
@@ -926,6 +931,95 @@ function drawIPC() {
     g.fillStyle = '#34495e'; g.fillText(s, x0 + 12 * K, 36 * K);
   });
   g.fillText('root moment M\u2081', L + 4 * K, ym0 - 4 * K);
+}
+
+// ---------------------------------------------------------------------------
+// The cost inset (level 10b; setup.cost, priced once at start-up by your module-AA functions).
+// LEFT: the turbine's capital cost by component (your turbine_cost), the largest ten as bars and the
+// rest as "others", each labeled in M USD with its share.  RIGHT: your LCOE at P50 and P90 (your
+// uncertainty: P90 energy = P50 (1 - 1.282 sigma)), the tornado of LCOE with CapEx, FCR, OpEx and
+// energy each changed by +/- delta, and the running numbers: energy made and its worth, the tower's
+// fatigue cost per MWh (tower cost x design life used / energy) against "as designed" (the tower's
+// cost spread over its design-life energy) and the undamped twin's.  Axes from zero for the costs.
+// ---------------------------------------------------------------------------
+function drawCost() {
+  const c = setup.cost, v = last.state.values;
+  const prep = (cv) => {
+    cv.hidden = false;
+    const s = devicePixelRatio, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * s) || cv.height !== Math.round(H * s)) { cv.width = Math.round(W * s); cv.height = Math.round(H * s); }
+    const g = cv.getContext('2d');
+    g.setTransform(s, 0, 0, s, 0, 0); g.clearRect(0, 0, W, H);
+    return [g, W, H];
+  };
+  const [g2, W2, H2] = prep($('inset2')), [g, W, H] = prep($('inset'));
+  const M = (x) => (x / 1e6).toFixed(x >= 1e7 ? 1 : 2);
+  // LEFT: the components, largest first (the ten largest and the rest as "others")
+  const items = c.components.map((n, i) => [n, c.cost_usd[i]]).sort((a, b) => b[1] - a[1]);
+  const top = items.slice(0, 10), rest = items.slice(10).reduce((s, x) => s + x[1], 0);
+  if (rest > 0) top.push(['others (' + (items.length - 10) + ')', rest]);
+  g2.fillStyle = '#34495e'; g2.font = font(11 * K); g2.textAlign = 'left';
+  g2.fillText('turbine ' + M(c.turbine_usd) + ' M USD', 6 * K, 15 * K);
+  g2.font = font(9 * K); g2.fillStyle = '#6b7782';
+  g2.fillText('your turbine_cost, by component', 6 * K, 28 * K);
+  const L2 = 6 * K, R2 = W2 - 8 * K, T2 = 38 * K, rowh = Math.min(22 * K, (H2 - T2 - 8 * K) / top.length);
+  const xmax = top[0][1];
+  top.forEach(([n, x], i) => {
+    const y = T2 + i * rowh, bw = (R2 - L2) * x / xmax;
+    g2.fillStyle = n === 'tower' ? '#c0392b' : '#5d8aa8';
+    g2.fillRect(L2, y + 0.45 * rowh, Math.max(1, bw), 0.42 * rowh);
+    g2.fillStyle = '#34495e'; g2.font = font(8.5 * K);
+    g2.fillText(n + '  ' + M(x) + ' (' + Math.round(100 * x / c.turbine_usd) + ' %)', L2, y + 0.4 * rowh);
+  });
+  // RIGHT, top: the LCOE at P50 and P90
+  g.fillStyle = '#34495e'; g.font = font(11 * K); g.textAlign = 'left';
+  g.fillText('cost of energy at ' + c.site_name, 6 * K, 15 * K);
+  g.font = font(9 * K); g.fillStyle = '#6b7782';
+  g.fillText('your aep, plant_lcoe, uncertainty (one turbine)', 6 * K, 28 * K);
+  g.fillStyle = '#34495e'; g.font = font(10 * K);
+  g.fillText('LCOE  P50 ' + c.lcoe_P50.toFixed(1) + '   P90 ' + c.lcoe_P90.toFixed(1) + ' USD/MWh', 6 * K, 44 * K);
+  g.font = font(8.5 * K); g.fillStyle = '#6b7782';
+  g.fillText('net ' + Math.round(c.net_MWh).toLocaleString('en-US') + ' MWh/yr, CF ' + c.CF.toFixed(2)
+             + ', \u03c3 ' + (100 * c.sigma).toFixed(1) + ' %', 6 * K, 57 * K);
+  // RIGHT, middle: the tornado, bars from the low to the high LCOE around P50 (axis from zero)
+  const tL = 52 * K, tR = W - 10 * K, tT = 80 * K, n = c.tornado_names.length, th = 14 * K;
+  const hi = Math.max(c.lcoe_P90, ...c.tornado_high, ...c.tornado_low);
+  const step = niceStep(hi / 4), xm = Math.ceil(1.1 * hi / step) * step;
+  const X = (x) => tL + Math.max(0, x) / xm * (tR - tL);
+  g.font = font(8.5 * K); g.textAlign = 'right'; g.fillStyle = '#34495e';
+  g.textAlign = 'left';
+  g.fillText('tornado: each input \u00b1' + Math.round(100 * c.delta) + ' % (line: P50)', 6 * K, tT - 4 * K);
+  c.tornado_names.forEach((nm, i) => {
+    const y = tT + 4 * K + i * th, a = c.tornado_low[i], b = c.tornado_high[i];
+    g.fillStyle = '#34495e'; g.textAlign = 'right'; g.fillText(nm, tL - 4 * K, y + 8 * K);
+    g.fillStyle = '#5d8aa8'; g.fillRect(X(Math.min(a, b)), y + 2 * K, Math.max(1, X(Math.max(a, b)) - X(Math.min(a, b))), th - 5 * K);
+  });
+  const tB = tT + 4 * K + n * th;
+  g.strokeStyle = '#2c3e50'; g.lineWidth = 1.2; g.beginPath(); g.moveTo(X(c.lcoe_P50), tT); g.lineTo(X(c.lcoe_P50), tB); g.stroke();
+  g.strokeStyle = '#95a5a6'; g.lineWidth = 1; g.beginPath(); g.moveTo(tL, tB); g.lineTo(tR, tB); g.stroke();
+  g.fillStyle = '#6b7782'; g.textAlign = 'center';
+  for (let x = 0; x <= xm + 1e-9; x += step) g.fillText(fmtTick(+x.toPrecision(3)), X(x), tB + 10 * K);
+  g.fillText('LCOE [USD/MWh]', 0.5 * (tL + tR), tB + 21 * K);
+  // RIGHT, bottom: the running numbers
+  let y = tB + 38 * K;
+  g.textAlign = 'left'; g.fillStyle = '#34495e'; g.font = font(9.5 * K);
+  g.fillText('made ' + (v.E_MWh || 0).toFixed(2) + ' MWh, worth ' + (v.worth_k || 0).toFixed(2) + ' k USD', 6 * K, y);
+  if (c.fatigue) {
+    y += 16 * K;
+    g.fillText('tower fatigue cost per MWh:', 6 * K, y);
+    const rows = [['this turbine', v.fat_per_MWh || 0, '#c0392b'], ['as designed', c.c_design, '#7f8c8d']];
+    if (v.fat_per_MWh_twin !== undefined) rows.splice(1, 0, ['undamped twin', v.fat_per_MWh_twin, '#e67e22']);
+    const fm = Math.max(2 * c.c_design, ...rows.map((r) => r[1])), bL = 86 * K, bR = W - 44 * K;
+    rows.forEach(([nm, x, col]) => {
+      y += 13 * K;
+      g.fillStyle = '#34495e'; g.font = font(8.5 * K); g.fillText(nm, 6 * K, y);
+      g.fillStyle = col; g.fillRect(bL, y - 8 * K, Math.max(1, (bR - bL) * x / fm), 8 * K);
+      g.fillStyle = '#34495e'; g.fillText(x.toFixed(2), bR + 3 * K, y);
+    });
+    y += 13 * K;
+    g.font = font(8 * K); g.fillStyle = '#6b7782';
+    g.fillText('USD/MWh; damage x part cost, a simplification', 6 * K, y);
+  }
 }
 
 function drawCampbell() {

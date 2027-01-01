@@ -999,3 +999,115 @@ def fatigue_data(pkg, turbine):
         return out, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your module-I or module-Q functions failed (%s: %s)" % (type(e).__name__, e)
+
+
+def cost_data(pkg, turbine, site=None):
+    """Level 10b: what the cost of energy needs, from YOUR module-AA functions and the public visible
+    cases of one of module AA's sites (no course solution: your functions price the turbine and the
+    energy).
+
+      your functions  turbine_cost (the turbine's capital cost by component, NREL cost and scaling
+                      model 2015), power_curve (a generic power curve from D, rating, C_P and eta),
+                      aep (the annual energy at the site from its Weibull wind rose, with shear,
+                      wake and other losses), plant_lcoe (capital cost, annual cost and LCOE) and
+                      uncertainty (P90 energy, LCOE at P50 and P90, the tornado); each called once
+      site            a module-AA version: farm_AA5 (He Dreiht, offshore) for the IEA 15-MW and
+                      farm_AA1 (Kelmarsh, onshore) for the land-based NREL 5-MW by default; any of
+                      farm_AA1..AA5 may be given.  From its visible cases: the calibration factor
+                      (times the offshore factor offshore), C_P, eta, cut-in and cut-out of the
+                      generic power curve, the wind rose and its height, the shear exponent and the
+                      losses, the plant's unit costs, fixed charge rate and OpEx, and the energy
+                      uncertainties
+      the turbine     the IEA 15-MW at He Dreiht uses module AA5's own turbine_cost inputs; any other
+                      pairing uses the turbine's rotor diameter D = hub diameter + 2 x blade length,
+                      its rating, hub height, rated rotor torque Q = P_r / Omega_r and blade count
+      one turbine     plant_lcoe with N = 1: the array cable per turbine scales with D (spacing in
+                      rotor diameters) and the lease area with D^2, from the site farm's totals
+    Returns ({"components", "cost_usd", "mass_kg", "turbine_usd", "rotor_usd", "nacelle_usd",
+    "tower_usd", "net_MWh", "gross_MWh", "CF", "capex_usd", "annual_cost_usd", "lcoe_usd_MWh",
+    "lcoe_P50", "lcoe_P90", "P90_MWh", "sigma", "tornado_low", "tornado_high", "tornado_names",
+    "delta", "life_years", "site", "site_name", "P_kW", "D_m", "H_m", "fcr", "opex_usd_yr",
+    "own_case"}, None) or (None, why)."""
+    from windviz import cases
+    try:
+        if turbine not in ("NREL5MW", "IEA15MW"):
+            return None, "the cost of energy needs a published turbine"
+        A = _module(pkg, "AA")
+        names = ("turbine_cost", "power_curve", "aep", "plant_lcoe", "uncertainty")
+        if A is None or any(not callable(getattr(A, f, None)) for f in names):
+            return None, "no %s (module AA) in your windpower folder" % ", ".join(names)
+        site = site or ("farm_AA5" if turbine == "IEA15MW" else "farm_AA1")
+        fam = cases.families()["AA"]["versions"]
+        if site not in fam:
+            return None, "module AA has no version %s" % site
+        site_name = fam[site].split(": ")[-1].rstrip(")")
+        vis = cases.visible(site)
+
+        def first(fn):
+            return next((c["inputs"] for c in vis if c["function"] == fn), None)
+        tc, pc, ae, pl, un = (first(f) for f in names)
+        if None in (tc, pc, ae, pl, un):
+            return None, "the visible cases of %s lack one of %s" % (site, ", ".join(names))
+        # 1. the turbine's inputs (see "the turbine" above)
+        from windviz.live import build as _build
+        d = _build(turbine, None)[0]
+        own = turbine == "IEA15MW" and site == "farm_AA5"
+        if own:
+            tin = dict(tc)
+        else:
+            D = float(d["hub"]["diameter_m"]) + 2.0 * float(d["blade"]["z_m"][-1])    # rotor diameter (m)
+            P_W = float(d["operation"]["rated_power_W"])                            # rating (W)
+            Om = float(d["operation"]["rated_rpm"]) * math.pi / 30.0               # rated rotor speed (rad/s)
+            tin = {"D_m": D, "P_kW": P_W / 1e3, "H_m": float(d["hub_height_m"]), "Q_Nm": P_W / Om,
+                   "n_blades": int(d["B"]), "direct_drive": False, "factor": float(tc["factor"])}
+        tcost = A.turbine_cost(**tin)
+        cost = [float(x) for x in np.ravel(tcost["cost_usd"])]
+        mass = [float(x) for x in np.ravel(tcost["mass_kg"])]
+        if len(cost) != 19 or not all(math.isfinite(x) and x >= 0 for x in cost):
+            return None, "your turbine_cost returned cost_usd %r" % (cost[:4],)
+        D, P_kW, H = float(tin["D_m"]), float(tin["P_kW"]), float(tin["H_m"])
+        # 2. the power curve (your power_curve, generic) and the annual energy at the site (your aep)
+        U = [0.5 * k for k in range(61)]                                              # 0-30 m/s (m/s)
+        pw = A.power_curve(U_m_s=U, D_m=D, P_kW=P_kW, Cp=pc["Cp"], eta=pc["eta"], U_in_m_s=pc["U_in_m_s"],
+                           U_out_m_s=pc["U_out_m_s"], rho=pc["rho"])
+        PkW = [float(x) for x in np.ravel(pw["P_kW"])]
+        en = A.aep(power_U_m_s=U, power_kW=PkW, rose_f=ae["rose_f"], rose_A=ae["rose_A"], rose_k=ae["rose_k"],
+                   H_m=H, H_ref_m=ae["H_ref_m"], alpha=ae["alpha"], wake_loss=ae["wake_loss"],
+                   other_loss=ae["other_loss"], du_m_s=ae["du_m_s"])
+        net = float(np.ravel(en["net_MWh"])[0])
+        if not (math.isfinite(net) and net > 0):
+            return None, "your aep returned net_MWh %r" % (en.get("net_MWh"),)
+        # 3. one turbine's share of the site's plant (your plant_lcoe, N = 1)
+        D_site = float(tc["D_m"])                                                    # the site's own turbine (m)
+        Ns = float(pl["N"])
+        lc = A.plant_lcoe(N=1, P_kW=P_kW, turbine_usd=float(tcost["turbine_usd"]), bos_per_kW=pl["bos_per_kW"],
+                          soft_per_kW=pl["soft_per_kW"], cable_m=pl["cable_m"] / Ns * D / D_site,
+                          cable_usd_per_m=pl["cable_usd_per_m"], area_km2=pl["area_km2"] / Ns * (D / D_site) ** 2,
+                          area_usd_per_km2=pl["area_usd_per_km2"], fcr=pl["fcr"], opex_per_kW_yr=pl["opex_per_kW_yr"],
+                          net_MWh_per_turbine=net)
+        lcoe = float(np.ravel(lc["lcoe_usd_MWh"])[0])
+        if not (math.isfinite(lcoe) and lcoe > 0):
+            return None, "your plant_lcoe returned lcoe_usd_MWh %r" % (lc.get("lcoe_usd_MWh"),)
+        # 4. uncertainty: the P90 energy and the tornado (your uncertainty)
+        opex = float(pl["opex_per_kW_yr"]) * P_kW                                     # OpEx (USD per year)
+        uq = A.uncertainty(net_MWh=net, sigmas=un["sigmas"], capex_usd=float(lc["capex_usd"]), fcr=pl["fcr"],
+                           opex_usd_yr=opex, delta=un["delta"])
+        life = 25.0 if turbine == "IEA15MW" else 20.0                                # design life (years)
+        return {"components": ["blades", "hub", "pitch system", "spinner", "low-speed shaft", "main bearings", "gearbox",
+                               "brake", "high-speed shaft", "generator", "bedplate", "yaw system", "cooling", "transformer",
+                               "nacelle cover", "platforms", "tower", "electrical connections", "controls"],
+                "cost_usd": cost, "mass_kg": mass,
+                "turbine_usd": float(tcost["turbine_usd"]), "rotor_usd": float(tcost["rotor_usd"]),
+                "nacelle_usd": float(tcost["nacelle_usd"]), "tower_usd": float(tcost["tower_usd"]),
+                "net_MWh": net, "gross_MWh": float(np.ravel(en["gross_MWh"])[0]), "CF": float(np.ravel(en["CF"])[0]),
+                "capex_usd": float(lc["capex_usd"]), "annual_cost_usd": float(lc["annual_cost_usd"]),
+                "lcoe_usd_MWh": lcoe, "lcoe_P50": float(uq["lcoe_P50"]), "lcoe_P90": float(uq["lcoe_P90"]),
+                "P90_MWh": float(uq["P90_MWh"]), "sigma": float(uq["sigma"]),
+                "tornado_low": [float(x) for x in np.ravel(uq["tornado_low"])],
+                "tornado_high": [float(x) for x in np.ravel(uq["tornado_high"])],
+                "tornado_names": ["CapEx", "FCR", "OpEx", "energy"],
+                "delta": float(un["delta"]), "life_years": life, "site": site, "site_name": site_name,
+                "P_kW": P_kW, "D_m": D, "H_m": H, "fcr": float(pl["fcr"]), "opex_usd_yr": opex,
+                "own_case": own}, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your module-AA functions failed (%s: %s)" % (type(e).__name__, e)

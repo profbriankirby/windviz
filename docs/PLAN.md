@@ -36,7 +36,7 @@
 | 9s | The levels move into windviz as `levels/` (user, 2026-12-25: "put steps in windviz, one windviz"); one windviz, no per-step releases; the course block diagram highlights what each level adds and links to it. Plan: section 'Steps in windviz and the course map' below | A step script and the windviz it drives change together, so one repository keeps them matched; one clone, one README, one set of links for students |
 | 9t | Demonstration movies are Python (user, 2026-12-25): stylized, preset cases recorded as MP4 are made by `windviz.demo` in matplotlib, not by screen-capturing the live page.  The physics is shared (the same windviz.live sources, stepped without a browser); only the drawing is Python, and most of it exists (windviz.structure.turbine_movie, windviz.movie).  The live page stays the interactive explorer; a real-time browser recorder is optional and later.  Plan: section 'Demonstration movies (windviz.demo)' | Python gives a scripted timeline, side-by-side cases, whole-run knowledge (fixed axes, annotations ahead of events, slow motion), the course's axis-label typesetting, and scripts the user can edit; capturing the page would save only the turbine and inset drawings and still need a layout, presets and a timeline built into the page |
 | 9u | Level 09 is split (user, 2026-12-25): 09 YAW CONTROL (module U, capability yaw) and 09b INDIVIDUAL PITCH CONTROL (module S, capability ipc), as 07 / 07b.  Plan: section 'Levels 09 and 09b' | Yaw plays out over minutes (watch at 30-60 x), individual pitch once per revolution (watch at 1 x); each module unlocks its own layer |
-| 9v | Level 10 is split (user, 2026-12-30): 10 FATIGUE LIFE (modules I and Q, capability fatigue_life, module windviz.live.fatigue) and 10b COST OF ENERGY (module AA, capability cost, not built).  Parts given a life: the welded tower base (EN 1993-1-9 detail, m = 3) and the blade root (m = 10).  The 10-minute DEL pace is accepted (a window takes a few minutes on the clock).  Plan: section 'Levels 10 and 10b' | A DEL needs 10 minutes of history (IEC convention); fatigue counts cycles while cost needs a site and a price, so each module unlocks its own layer |
+| 9v | Level 10 is split (user, 2026-12-30): 10 FATIGUE LIFE (modules I and Q, capability fatigue_life, module windviz.live.fatigue) and 10b COST OF ENERGY (module AA, capability cost, built 2027-01-01).  Parts given a life: the welded tower base (EN 1993-1-9 detail, m = 3) and the blade root (m = 10).  The 10-minute DEL pace is accepted (a window takes a few minutes on the clock).  Plan: section 'Levels 10 and 10b' | A DEL needs 10 minutes of history (IEC convention); fatigue counts cycles while cost needs a site and a price, so each module unlocks its own layer |
 
 ## Layout
 
@@ -268,7 +268,7 @@ error, gusts), IPC turns the blade with it, so the angle of attack alpha = phi -
 - Best at real time (about 80 samples per turn on the 15-MW); faster, the samples thin out but the
   curves still form.  The page keeps its own history (restarted when the simulation is reset).
 
-## Levels 10 and 10b: fatigue life and cost of energy (plan, 2026-12-30; 10 built 2026-12-30, 10b not built)
+## Levels 10 and 10b: fatigue life and cost of energy (plan, 2026-12-30; 10 built 2026-12-30, 10b built 2027-01-01)
 
 Level 10 -- the running fatigue life (modules I and Q; capability `fatigue_life`; windviz.live.fatigue,
 class FatigueLife)
@@ -309,10 +309,22 @@ class FatigueLife)
   unchanged in substance: ice, side-side DEL 0.96 of the twin's; speed, side-side sway 0.048 m against
   0.159 m (3.3 x); waves, 0.039 m against 0.087 m (side-side DEL 0.52).
 
-Level 10b -- the cost of energy (module AA; capability `cost`; not built)
+Level 10b -- the cost of energy (module AA; capability `cost`; windviz.live.costs, class CostOfEnergy;
+homework.cost_data; levels/10b_cost_of_energy.py)
 - At start-up: your turbine_cost (the turbine's capital cost from its diameter, rating, hub height and
-  rated torque), your aep at a site (He Dreiht's climate for the 15-MW, Horns Rev 1's for the 5-MW, from
-  module AA's visible cases) and your plant_lcoe for one turbine.
+  rated torque), your power_curve (the generic curve, C_P and eta from the site's case) and aep at a site
+  from module AA's visible cases, your plant_lcoe for one turbine (N = 1; the site farm's array cable per
+  turbine scaled by D, its lease area by D^2) and your uncertainty (P90, the tornado).
+- Sites (changed 2027-01-01 from the plan's Horns Rev 1 for the 5-MW): windviz's NREL 5-MW is the
+  land-based turbine, so it is priced onshore at Kelmarsh (AA1); the IEA 15-MW (monopile) at He Dreiht
+  (AA5, with AA5's own turbine_cost inputs).  SITE (level script) / cost_site (make_source) picks any of
+  farm_AA1..AA5.  Rated rotor torque Q = P_r / Omega_r; D = hub diameter + 2 x blade length (126 m).
+- Check of the loader (2027-01-01, through-AA package): NREL 5-MW at Kelmarsh, turbine 3.11 M USD (tower
+  0.51), net 11,006 MWh/yr (CF 0.25), LCOE 62.5 USD/MWh (P90 67.9), tower over its design-life energy
+  2.33 USD/MWh; IEA 15-MW at He Dreiht, turbine 27.39 M USD (tower 3.09), net 69,888 MWh/yr (CF 0.53;
+  AA5's own case 69,941), LCOE 105.0 USD/MWh (P90 114.1), tower 1.77 USD/MWh.
+- The fatigue cost needs level 10 underneath (I, Q); without it the layer shows the energy and its worth
+  only.  Blades: no S-N detail (level 10), so only the tower's fatigue is priced.
 - While it runs: the energy made and its worth at that LCOE; the fatigue cost of the same minutes, the
   design life used times the cost of the part that wears (tower, blades): fatigue cost per MWh.  A
   'damage x part cost' rate is a common simplification in economic control studies, not a standard: the

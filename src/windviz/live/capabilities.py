@@ -42,7 +42,7 @@ CAPABILITIES = [
                      "damage rate against the design life (Miner), the design life used, a projection from the "
                      "wind bins visited", ["I", "Q"], True),
     ("cost", "the cost of energy: your turbine cost, annual energy and LCOE, the energy made and its worth, "
-             "the fatigue cost per MWh", ["AA"], False),
+             "the fatigue cost per MWh", ["AA"], True),
     ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),
 ]
 
