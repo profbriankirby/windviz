@@ -63,8 +63,8 @@
 
 Goal: the build-up scripts (01-08 now, 09-11 later) live in the public windviz repository as
 `levels/`, and the course block diagram (courseware `1_edit/00_course_map.yaml`, drawn by
-`3_support/scripts/build_course_map.py`) shows, for each level, which blocks and signals it brings
-to life, with links from the diagram to the step and back.
+`3_support/scripts/build_course_map.py`) shows, for each level, which blocks and signals are its
+focus, with links from the diagram to the step and back.
 
 1. Move the scripts (windviz)
    - Copy windviz_buildup's committed scripts and README into `windviz/levels/` (01_spinning_turbine.py
