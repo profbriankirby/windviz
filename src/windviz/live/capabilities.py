@@ -46,6 +46,8 @@ CAPABILITIES = [
     ("time_lapse", "a SCADA day at steady state: a real farm's winds and directions through your module-V "
                    "functions, the Senvion turbine at your module-C operating point, its measured nacelle and power",
      ["V", "C"], True),
+    ("farm_wakes", "the farm's wakes on the SCADA day: the whole farm by your farm_flow and wake models, the wind "
+                   "field on a grid, every turbine beside its SCADA, the farm in 3D", ["V", "C", "X", "Y"], True),
 ]
 
 

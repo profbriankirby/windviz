@@ -1518,3 +1518,90 @@ def test_scada_day_without_module_u_keeps_all_power():
     src.set("clock", 6.0)
     v = src.step(1e-9)["values"]
     assert v["cos_p"] == 1.0
+
+
+# ---------------------------------------------------------------------------
+# Level 12: the farm on a SCADA day (the farm source, on a synthetic farm day)
+# ---------------------------------------------------------------------------
+def _synthetic_farm(n_grid=8):
+    """Two turbines: turbine 2 stopped from 06:00 to 09:00; the model gives turbine 1 its SCADA power
+    plus 100 kW; the field is uniform at the free wind."""
+    dd = _synthetic_day()
+    dd["names"] = [1, 2]
+    op = np.ones((144, 2))
+    op[36:54, 1] = 0.0
+    dd["op"] = op
+    dd["P_kW"] = np.c_[np.minimum(np.linspace(4, 16, 144) ** 3, 2000.0), np.full(144, 500.0)]
+    Uf = np.linspace(4.0, 16.0, 144)
+    return {"day": dd, "U_free": Uf, "TI": np.full(144, 0.1), "wd": dd["wd"], "U_i": np.c_[Uf, 0.9 * Uf],
+            "P_i": np.c_[dd["P_kW"][:, 0] + 100.0, np.full(144, 450.0)], "wake_loss": np.full(144, 0.05),
+            "grid": {"x_m": np.linspace(-300, 700, n_grid).tolist(), "y_m": np.linspace(-300, 300, n_grid).tolist()},
+            "field": np.repeat(Uf[:, None, None], n_grid * n_grid, axis=1).reshape(144, n_grid, n_grid),
+            "CT_table": [0.8] * 151, "model": "gaussian", "param_name": "TI", "superposition": "linear"}
+
+
+def test_farm_day_totals_count_running_turbines_only():
+    from windviz.live import farm
+    src = farm.FarmDay(41.0, 3, _synthetic_farm())
+    src.set("clock", 7.0)                                     # turbine 2 stopped: out of the totals
+    st = src.step(1e-9)
+    f = st["farm"]
+    assert f["run"] == [1, 0]
+    k = 42
+    assert f["farm_scada_MW"] == pytest.approx(src.P_s[k, 0] / 1e3, rel=1e-9)
+    assert f["farm_model_MW"] == pytest.approx(f["P_model"][0] / 1e3, rel=1e-9)
+    assert f["rpm"][1] == 0.0                                 # a stopped turbine does not turn
+    setup = src.farm_setup()
+    assert len(setup["fields"]) == 144 and len(setup["fields"][0]) == 8       # every record's field, sent once
+    json.dumps(setup)
+    json.dumps(st)
+    assert setup["diff"][42][1] is None and setup["diff"][10][0] == pytest.approx(100.0 / 2000.0, abs=1e-3)
+    src.set("turbine", 2)
+    assert src.view == 1
+
+
+def test_near_wake_ramp():
+    from windviz.live import homework
+    """Level 12's map: in the near wake the centerline deficit ramps linearly from the rotor's axial
+    induction a = (1 - sqrt(1 - C_T))/2 to the model's value at x0 (Bastankhah & Porte-Agel 2016, eq. 7),
+    joining the model there; beyond x0 and upstream the model's values are kept."""
+    import math
+    D, CT, TI = 80.0, 0.8, 0.1
+
+    def gauss(xm, rm):                      # a stand-in wake: undefined closer than 1 D, 1/x beyond
+        x, r = np.asarray(xm, float), np.asarray(rm, float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.where(x > D, (D / x) * np.exp(-(r / D) ** 2), np.nan)
+
+    s = math.sqrt(1 - CT)
+    x0 = D * (1 + s) / (math.sqrt(2) * (2.32 * TI + 0.154 * (1 - s)))
+    xd = np.array([-10.0, 1e-6, 0.5 * x0, 0.999999 * x0, 1.5 * x0])
+    rr = np.zeros(xd.size)
+    out = homework.near_wake_ramp(gauss, xd, rr, D, CT, TI, gauss(xd, rr))
+    a, d0 = 0.5 * (1 - s), D / x0
+    assert out[1] == pytest.approx(a, rel=1e-5)
+    assert out[2] == pytest.approx(0.5 * (a + d0), rel=1e-6)
+    assert out[3] == pytest.approx(d0, rel=1e-5)                 # joins the model at x0
+    assert out[4] == pytest.approx(D / (1.5 * x0))               # beyond x0: the model
+    assert np.isnan(out[0])                                      # upstream: untouched (set to 0 by the caller)
+
+
+def test_stop_reasons(tmp_path, monkeypatch):
+    """Level 12: a logged stop explains the records it overlaps; a record not running with no logged
+    stop gets its reason from the wind against the schedule's cut-in and cut-out."""
+    from windviz.live import homework
+    dd = {"t_h": [0.0, 1.0 / 6.0, 2.0 / 6.0, 3.0 / 6.0],
+          "op": [[1, 0], [0, 0], [0, 1], [0, 1]],
+          "Un": [[8.0, 8.0], [8.0, 2.0], [27.0, 8.0], [12.0, 8.0]],
+          "schedule": {"U_m_s": [0, 2, 3, 10, 25, 26, 30], "brake_on": [1, 1, 0, 0, 0, 1, 1]}}
+    nums = homework.TURBINE_NUMBERS["farm_V1"][:2]
+    monkeypatch.setitem(homework.TURBINE_NUMBERS, "farm_V1", nums)
+    stops, why = homework.stop_reasons("farm_V1", 1, dd)
+    logged = [s for s in stops if s[0] in (0, 1)]                 # the real January file: may have some
+    if not any(s[1] < 0.5 and s[2] > 0.0 for s in logged):
+        assert why[0][1] == "no reason logged"                     # wind 8 m/s inside the running range
+        assert why[1][0] == "no reason logged"
+        assert why[2][0].startswith("above cut-out (measured 27.0")
+        assert why[3][0] == "no reason logged"
+        assert why[1][1].startswith("below cut-in (measured 2.0")
+    assert why[0][0] == "" and why[2][1] == ""                     # running: no reason

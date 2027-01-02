@@ -359,6 +359,88 @@ nacelle heading measured, the yaw loss from your U; all four pieces of module V.
 - Open: turbulence (the records' 10-minute standard deviation) not shown yet; time charts run on the
   animation's clock (seconds), the day's time is the 'time of day' signal and the inset.
 
+## Level 12: the farm's wakes on the SCADA day (plan and build, 2027-01-01)
+
+Decisions (user, 2027-01-01): level 12 replays the SCADA day of level 11 with the WHOLE FARM, its
+wakes from your module-X and module-Y functions; the whole farm is drawn in 3D; a 2D plan view of
+the hub-height velocity field with a color table (as the PyWake day movies of SCRIPTS/BEM_pywake.py);
+wake steering follows as level 12b (module Z), the year as level 13 (W, Y's annual energy, AB).
+The design follows BEM_pywake.py's day mode (the instructor's PyWake program), with your functions
+in place of PyWake (windviz stays numpy-only and runs your code; PyWake results serve as an outside
+check run by the instructor).
+- Free stream at each moment (as BEM_pywake.py): wind speed = the mean normalized wind of the
+  turbines your free_stream marks free; turbulence intensity TI = the mean sigma_U / U of the same
+  turbines; direction = your relative_offsets' consensus plus the north offset (level 11).  The
+  10-minute standard deviations sigma_U are not in module V's public case: added to windviz's data
+  from the same Zenodo records (C. Plumley, CC BY 4.0), the same month, per turbine and record.
+- Your farm: your farm_flow (Y) with the free wind, the direction and TI -> each turbine's wind and
+  power; power curve = your module-C schedule on the Senvion's calibrated table (level 11); thrust
+  curve = the calibrated blade's C_T at your C operating points.  Wake model: your gaussian (TI from
+  the records) by default, your jensen (k_w) as the alternative (a page switch); superposition:
+  your choice, linear by default.
+- Turbines not running (your operating says no: stopped, curtailed, faults) are marked on the map
+  and left out of the model-SCADA comparison (BEM_pywake.py's days show whole-farm stoppages, e.g.
+  Penmanshiel 29 January 2022, 07-12 h, the model at 28 MW and the SCADA near zero).
+- LAYOUT (user, 2027-01-01: reimagined for a farm over a day, not the one-turbine layout of levels
+  01-11): MAP-CENTERED.  The 2D flow map fills the upper left of the window; one click swaps it
+  for the 3D farm (same place, same size).  On the right a farm panel: the totals at the top (time,
+  free wind, direction, TI, farm power model and SCADA, wake loss), then one row per turbine (its
+  number, free or waked, model and SCADA power as twin bars, yaw error; a click makes it the chosen
+  turbine; the panel runs the full height, user 2027-01-02).  Below the map the day: farm power over 24 h (model, SCADA, stoppages shaded), one
+  chart with large text (the turbines x hours heat map was tried and dropped, user 2027-01-02: not
+  useful), with a draggable time cursor that
+  replaces the pace slider's jump (the pace stays, as a small control).  No signal checklist and no
+  eight time charts (they suit one turbine's many signals, not many turbines).  Its own page
+  (static/farm.html and farm.js), sharing the 3D and drawing helpers of live.js.
+- The 3D view: every turbine of the farm drawn to scale at its position (the layout of module V's
+  case; ground elevation not modeled, as BEM_pywake.py), each at its measured nacelle heading, its
+  rotor turning at your C's rotor speed for ITS modeled wind, blades pitched to your C's pitch;
+  the chosen turbine highlighted; the ground under the farm shaded by the hub-height wind speed
+  (the same field as the 2D view, optional).
+- The 2D velocity field (the main view, see LAYOUT): hub-height wind speed on a 128 x 128 grid (cells
+  about 18 m = 0.2 D at Penmanshiel; 48 x 48 was too coarse, user 2027-01-02, who accepts up to a
+  minute of start-up; this grid takes about 40 s)
+  over the farm, each grid point's deficit from each turbine's wake by your jensen/gaussian (X) at
+  that turbine's C_T and the local distance downstream and from the wake axis, combined by your
+  superpose (Y); a perceptual color table (viridis, as the PyWake maps) with its color bar in m/s
+  and a fixed scale for the day (0 to the day's highest free wind); turbines drawn as rotor lines
+  at their headings with their numbers; the wind arrow; a text box (time, free wind, direction,
+  TI, free-stream turbines, farm power model and SCADA).  Recomputed when the record changes (about
+  every 10 minutes of the day), not every frame.
+- The day (bottom strip, see LAYOUT): farm power (your model, SCADA, the running turbines only); the
+  whole day precomputed in memory (as level 11).  The SCADA power bars are interpolated linearly
+  between the 10-minute records (as the model's values), so they move smoothly.
+- Unlock: modules V, C, X, Y (U adds the yaw loss, as in level 11).
+- Built (2027-01-01): windviz.live.farm.FarmDay (its own page: static/farm.html, farm.js, farm.css),
+  homework.farm_data, levels/12_farm_wakes.py; sigma_U/U from tools/export_scada_turbulence.py
+  (data/scada/<version>_ti.json; the records' power matches module V's rows within 0.05 kW).  The
+  field's color scale is fixed for the day, 0 to the day's highest free wind (user 2027-01-02: the
+  color bar must not change; a scale following the moment's wind was tried first).  Near wake on the map
+  (homework.near_wake_ramp, user 2027-01-02): the Gaussian wake holds only beyond x0, the end of the
+  potential core (Bastankhah & Porte-Agel 2016, eq. 7); closer, the map ramps the centerline deficit
+  linearly from the rotor's induction a to the model's value at x0 (replacing a fill with the value at
+  4 D, which put a false maximum about 1.5 D aft).  Stop reasons (user 2027-01-02): the farms' status
+  logs (tools/export_scada_stops.py -> data/scada/<version>_stops.json, same Zenodo CC BY 4.0 data)
+  give each logged stop's message while it lasts (3 April 2019: turbines 13-15 'Max. wind speed'
+  04:00-04:24 at gusts of 27-30 m/s, turbine 2 'Tower oscillation Y level 1' 04:46-04:57); a record
+  not running with no logged stop gets below cut-in / low wind, not restarted (up to 2 m/s above
+  cut-in) / above cut-out / no reason logged from its measured wind (homework.stop_reasons).  The
+  map shows a short form, the panel row and the selected-turbine box the full text.  Stopped turbines
+  cast no wake, on the map or in the powers: the student's farm_flow is called with only the running
+  turbines of each record (its interface takes one thrust curve for all the turbines it is given; user
+  2027-01-02); a stopped turbine's wind is the field's at its position.  Check (through-AA package,
+  Penmanshiel 3 April 2019, gaussian): farm energy of the running turbines 317.0 MWh, SCADA 316.6 MWh
+  (+0.1 %); median wake loss 7.7 % (8.3 % while stopped turbines still cast wakes in farm_flow);
+  per turbine -10 % (turbine 12) to +14 % (turbine 10); 25 of 144 records with a turbine stopped; the
+  whole day computed in about 12 s at start-up.
+- Level 12b (plan): wake steering on the same day with module Z: your serial_refine's optimal yaw
+  offsets for each record, and two controllers with a yaw dead band -- one aiming at zero yaw, one
+  at the optimum (BEM_pywake.py's day mode) -- the farm energy of each against the SCADA; the flow
+  field with the deflected wakes (your bp2016_wake / jimenez_deflection); the blade-load cost from
+  your flap_load_analysis.
+- Level 13 (plan): the year -- W (resource, AEP), Y's annual_energy with and without wakes, the
+  steering gain, AB (revenue, curtailment, storage).
+
 ## Demonstration movies (windviz.demo) (plan, 2026-12-25; not built)
 
 Goal: short, stylized movies that demonstrate one effect in a preset case -- ice imbalance at

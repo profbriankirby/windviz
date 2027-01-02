@@ -71,6 +71,11 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
     scada_day (level 11): (module-V version, day of its month, turbine number): a SCADA day at steady
     state on that farm's Senvion turbine (windviz.live.day), not stacked on the levels before."""
     top_all = 99 if level is None else float(level)
+    if top_all >= 12 and scada_day is not None:
+        res = _farm_day(d, sc, caps, package, scada_day, log)
+        if res is not None:
+            return res
+        level, top_all = 11, 11                        # fell back to the one-turbine day
     if top_all >= 11 and scada_day is not None:
         res = _scada_day(d, sc, caps, package, scada_day, log)
         if res is not None:
@@ -245,6 +250,40 @@ def _scada_day(d, sc, caps, package, scada_day, log):
     src.turbine_name = d["name"]
     notes = [] if dd["p_cos"] is not None else ["no module U: the yaw error costs no power here (p = 0)"]
     return src, src.xy(), notes, "a SCADA day at %s, %s, at steady state (level 11)" % (farm, dd["date"])
+
+
+def _farm_day(d, sc, caps, package, scada_day, log):
+    """Level 12: the farm on the SCADA day (windviz.live.farm.FarmDay, its own page) if modules V, C, X
+    and Y pass and the turbine is the farm's Senvion; else None (with the reason in _DAY_NOTE)."""
+    from windviz.live import farm as _farm
+    del _DAY_NOTE[:]
+    version, dnum, num = scada_day[:3]
+    model = scada_day[3] if len(scada_day) > 3 else "gaussian"
+    if "farm_wakes" not in caps["on"]:
+        _DAY_NOTE.append("the farm's wakes need modules X and Y to pass (with V and C): not unlocked yet")
+        return None
+    farm, tname = homework.FARMS.get(version, (None, None))[:2]
+    if d["name"] != tname:
+        _DAY_NOTE.append("the %s day is for the Senvion %s: build that turbine" % (farm, tname))
+        return None
+    try:
+        from windviz import student
+        pkg = student.find(package)
+    except Exception:
+        _DAY_NOTE.append("no windpower package")
+        return None
+    (log or (lambda s: None))("reading the %s day through your module V and C, then the whole farm at every "
+                              "10-minute record: your farm_flow (Y) with your %s wakes (X), and the wind field "
+                              "on a grid with your superpose (about 10-20 s)" % (farm, model))
+    fd, why = homework.farm_data(pkg, version, dnum, model=model)
+    if fd is None:
+        _DAY_NOTE.append(why)
+        return None
+    names = fd["day"]["names"]
+    src = _farm.FarmDay(sc["R_m"], d["B"], fd, turbine_index=min(range(len(names)), key=lambda j: abs(names[j] - num)))
+    src.package_path, src.passed, src.turbine_name = pkg, list(caps.get("passed", [])), d["name"]
+    notes = [] if fd["day"]["p_cos"] is not None else ["no module U: the yaw error costs no power here (p = 0)"]
+    return src, [], notes, "the farm's wakes at %s, %s (level 12)" % (farm, fd["day"]["date"])
 
 
 def _made(obj, cls, args, kwargs=None):
@@ -516,8 +555,9 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     """Serve the live view of a built scene and source until Ctrl+C (what run() ends with; a
     build-up script calls build, make_source, prints its narrative, then serve)."""
     from windviz.live import server
-    # the blade-section inset needs the inflow of a modeled rotor; the SCADA day (level 11) has none
-    if sc.get("section") and "U" in src.channels and not getattr(src, "section", None) and not hasattr(src, "day_setup"):
+    # the blade-section inset needs the inflow of a modeled rotor; the SCADA days (levels 11, 12) have none
+    if (sc.get("section") and "U" in src.channels and not getattr(src, "section", None) and not hasattr(src, "day_setup")
+            and not hasattr(src, "farm_setup")):
         src.section = sc["section"]            # the blade section of the page's inset (2/3 R)
         bem = None
         pkg = getattr(src, "package_path", None)
@@ -572,6 +612,8 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
                 "campbell": getattr(src, "campbell", None),
                 "cost": layer(src, _cost.CostOfEnergy).cost_setup() if layer(src, _cost.CostOfEnergy) else None,
                 "day": src.day_setup() if hasattr(src, "day_setup") else None,
+                "page": getattr(src, "PAGE", None),
+                "farm": src.farm_setup() if hasattr(src, "farm_setup") else None,
                 "ipc": layer(src, _ipc.IndividualPitch).ipc_setup() if layer(src, _ipc.IndividualPitch) else None,
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)

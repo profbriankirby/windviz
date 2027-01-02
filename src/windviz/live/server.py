@@ -5,7 +5,7 @@ How it works (the same way a Jupyter notebook does): this Python program serves 
 http://127.0.0.1:<port>/ ON YOUR OWN COMPUTER ("localhost"; nothing is sent over the internet, and
 other computers cannot connect).  The page draws the turbine with your graphics card (three.js,
 MIT license, shipped inside windviz so it works offline) and asks this program for numbers:
-  GET  /            the page (static/index.html)
+  GET  /            the page (static/index.html; static/farm.html for the farm view of level 12)
   GET  /static/...  its script and the three.js library
   GET  /scene.json  the turbine: meshes and where the rotor sits (sent once)
   GET  /setup.json  the source's signals and settings, and what is unlocked
@@ -27,7 +27,9 @@ from pathlib import Path
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"index.html": "text/html; charset=utf-8", "live.js": "text/javascript; charset=utf-8",
          "three.module.min.js": "text/javascript; charset=utf-8",
-         "OrbitControls.js": "text/javascript; charset=utf-8", "live.css": "text/css; charset=utf-8"}
+         "OrbitControls.js": "text/javascript; charset=utf-8", "live.css": "text/css; charset=utf-8",
+         "farm.html": "text/html; charset=utf-8", "farm.js": "text/javascript; charset=utf-8",
+         "farm.css": "text/css; charset=utf-8"}
 FRAME_S = 1.0 / 30.0          # seconds between frames sent to the page
 
 
@@ -45,6 +47,8 @@ def free_port(first):
 
 def make_handler(scene, setup, engine):
     scene_bytes = json.dumps(scene, separators=(",", ":")).encode("utf-8")
+    # the page: the one-turbine view (index.html), or the farm view (farm.html, level 12)
+    page = "farm.html" if setup().get("page") == "farm" else "index.html"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):          # keep the terminal narrative clean
@@ -60,8 +64,8 @@ def make_handler(scene, setup, engine):
 
         def do_GET(self):
             path = self.path.split("?")[0]
-            if path in ("/", "/index.html"):
-                self._send((STATIC / "index.html").read_bytes(), FILES["index.html"])
+            if path in ("/", "/index.html", "/farm.html"):
+                self._send((STATIC / page).read_bytes(), FILES[page])
             elif path.startswith("/static/") and path[8:] in FILES:
                 self._send((STATIC / path[8:]).read_bytes(), FILES[path[8:]])
             elif path == "/scene.json":

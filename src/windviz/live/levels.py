@@ -41,6 +41,7 @@ LEVELS = {
     "10": ("fatigue life", ["fatigue_life"]),
     "10b": ("cost of energy", ["cost"]),
     "11": ("a SCADA day at steady state", ["time_lapse"]),
+    "12": ("the farm's wakes on the SCADA day", ["farm_wakes"]),
 }
 
 

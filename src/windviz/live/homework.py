@@ -1231,3 +1231,233 @@ def day_data(pkg, version, day):
         return out, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your module-V or module-C functions failed (%s: %s)" % (type(e).__name__, e)
+
+
+# ---------------------------------------------------------------------------
+# Level 12: the farm's wakes on the SCADA day (modules V, C, X, Y; U)
+# ---------------------------------------------------------------------------
+LOW_WIND_BAND = 2.0     # m/s above cut-in in which a stopped turbine is taken to be waiting to restart
+
+
+def stop_reasons(version, day, dd):
+    """Why each turbine was stopped on the day: the farm's logged stops, and a reason from the wind for
+    a record your operating marks not running with no logged stop.
+
+      logged stops   windviz data/scada/<version>_stops.json (tools/export_scada_stops.py, from the
+                     farms' status logs): [turbine number, start h, end h, code, message] with hours
+                     from the first of the month; kept where they overlap the day, as
+                     [column j, start, end, code, message] in hours of the day
+      from the wind  a record not running (your operating) that no logged stop overlaps: the turbine's
+                     normalized wind U (your normalized_wind) against the calibrated Senvion's cut-in
+                     and cut-out (the ends of its running range in your C schedule):
+                       U < cut-in  -> "below cut-in (U m/s)";  U > cut-out -> "above cut-out (U m/s)";
+                       cut-in <= U < cut-in + LOW_WIND_BAND -> "low wind, not restarted (U m/s)" (a
+                       turbine restarts only after the wind has stayed above cut-in for a while);
+                       otherwise   -> "no reason logged"
+    Returns (stops, why_off): why_off[k][j] = the reason for record k and turbine j, "" if running or
+    explained by a logged stop.  With no stops file: no logged stops (the reasons from the wind only).
+    """
+    nums = TURBINE_NUMBERS[version]
+    col = {n: j for j, n in enumerate(nums)}
+    path = Path(__file__).resolve().parents[1] / "data" / "scada" / ("%s_stops.json" % version)
+    raw = json.loads(path.read_text(encoding="utf-8"))["stops"] if path.exists() else []
+    h_day = 24.0 * (day - 1)
+    stops = [[col[n], round(a - h_day, 4), round(b - h_day, 4), code, msg] for n, a, b, code, msg in raw
+             if n in col and b > h_day and a < h_day + 24.0]
+    S = dd["schedule"]
+    U_s, brk = np.asarray(S["U_m_s"], float), np.asarray(S["brake_on"], float)
+    runs = U_s[brk < 0.5]
+    cut_in, cut_out = (float(runs.min()), float(runs.max())) if runs.size else (3.0, 25.0)
+    t_h = np.asarray(dd["t_h"], float)
+    op, Un = np.asarray(dd["op"], float) > 0.5, np.asarray(dd["Un"], float)
+    why = []
+    for k in range(t_h.size):
+        row = []
+        for j in range(len(nums)):
+            if op[k, j] or any(s[0] == j and s[1] < t_h[k] + 1.0 / 6.0 and s[2] > t_h[k] for s in stops):
+                row.append("")
+            elif np.isfinite(Un[k, j]) and Un[k, j] < cut_in:
+                row.append("below cut-in (measured %.1f m/s)" % Un[k, j])
+            elif np.isfinite(Un[k, j]) and Un[k, j] < cut_in + LOW_WIND_BAND:
+                row.append("low wind, not restarted (measured %.1f m/s)" % Un[k, j])
+            elif np.isfinite(Un[k, j]) and Un[k, j] > cut_out:
+                row.append("above cut-out (measured %.1f m/s)" % Un[k, j])
+            else:
+                row.append("no reason logged")
+        why.append(row)
+    return stops, why
+
+
+def near_wake_ramp(gauss, xd, rr, D, CT, TI, delta):
+    """The map's deficit in the near wake of one turbine, where the Gaussian wake model does not apply.
+
+    The Bastankhah & Porte-Agel Gaussian wake, delta = 1 - sqrt(1 - C_T / (8 (sigma/D)^2)) exp(-r^2 /
+    (2 sigma^2)), holds only beyond the end of the near wake (the potential core), at (Bastankhah &
+    Porte-Agel 2016, J. Fluid Mech. 806, eq. 7, unyawed)
+
+        x0 / D = (1 + sqrt(1 - C_T)) / ( sqrt(2) (alpha* TI + beta* (1 - sqrt(1 - C_T))) ),
+        alpha* = 2.32, beta* = 0.154.
+
+    Closer than x0 the formula is undefined (its square root goes negative) or, just past that, far too
+    large.  There the map draws a linear ramp on the wake axis, from the axial induction at the rotor,
+    a = (1 - sqrt(1 - C_T)) / 2 (actuator-disk momentum theory), to the model's own value at x0:
+
+        delta(x, r) = delta_model(x0, r) * (a + (delta_model(x0, 0) - a) x / x0) / delta_model(x0, 0)
+
+    i.e. the model's radial profile at x0, scaled so the centerline deficit grows from a at the rotor
+    to the model's value at x0 (the wind keeps slowing behind a real rotor as the pressure recovers),
+    then decays as your model says.  Only the map uses this: turbines are far beyond x0 from each other.
+
+    gauss(x_m, r_m) -> deficits of your gaussian; xd, rr: each grid point's downstream distance and
+    distance from the wake axis (m); D rotor diameter (m); C_T, TI; delta: your gaussian's deficits at
+    (xd, rr), replaced in the near wake.  Returns the new deficits.
+    """
+    ct = min(max(float(CT), 1e-3), 0.96)
+    s = math.sqrt(1.0 - ct)
+    x0 = D * (1.0 + s) / (math.sqrt(2.0) * (2.32 * max(float(TI), 0.01) + 0.154 * (1.0 - s)))
+    near = (xd > 0) & (xd < x0)
+    if not near.any():
+        return delta
+    dc0 = float(gauss([x0], [0.0])[0])
+    while not np.isfinite(dc0) and x0 < 20.0 * D:                  # the model still undefined at x0
+        x0 *= 1.25
+        near = (xd > 0) & (xd < x0)
+        dc0 = float(gauss([x0], [0.0])[0])
+    if not np.isfinite(dc0) or dc0 <= 0.0:
+        return delta
+    a = 0.5 * (1.0 - s)                                            # axial induction at the rotor
+    prof = gauss(np.full(int(near.sum()), x0), rr[near])           # the model's radial profile at x0
+    out = np.array(delta, float)
+    out[near] = prof * (a + (dc0 - a) * xd[near] / x0) / dc0
+    return out
+
+
+def farm_data(pkg, version, day, model="gaussian", k_w=0.04, superposition="linear", n_grid=128):
+    """Level 12: level 11's day (day_data: your V, C, U) and, at every 10-minute record, the WHOLE farm
+    by YOUR module-Y farm_flow with YOUR module-X wake model, and the hub-height wind field on a grid.
+
+      free stream   (as the instructor's BEM_pywake.py day mode) wind U_free = the mean normalized wind
+                    of the turbines your free_stream marks free AND your operating marks running
+                    (if none: of the running turbines); turbulence intensity TI = the mean sigma_U/U of
+                    the same turbines (windviz data/scada, from the Zenodo records; none: 0.10);
+                    direction theta_w = level 11's (your relative_offsets + north)
+      thrust        C_T(U) of the Senvion's calibrated blade at your C operating points:
+                    C_T = table(lambda = Omega R / U, beta) (0.05 when parked)
+      your Y        farm_flow(x, y, D, U_free, theta_w, power table = your C schedule, C_T table,
+                    model, param = TI (gaussian) or k_w (jensen), superposition) -> each turbine's
+                    wind U_i and power P_i, and the farm's wake loss
+      yaw loss      each turbine's P_i x cos^p(gamma_i) with its measured yaw error (your U's p, as
+                    level 11; farm_flow itself is unyawed)
+      field         on an n_grid x n_grid grid over the farm (3 D beyond the outermost turbines): for
+                    each turbine j, the point's distance downstream x and from the wake axis r (the
+                    wake axis along the wind from turbine j), the deficit by your jensen or gaussian
+                    at turbine j's C_T (at its wind U_j) -- upstream 0; for your gaussian, the near
+                    wake (closer than x0) is drawn by near_wake_ramp (below) -- then combined by
+                    your superpose:  U(x, y) = U_free (1 - delta); a turbine your
+                    operating marks stopped casts no wake, in the field or in the powers: your
+                    farm_flow is given only the running turbines of each record (its interface takes
+                    one thrust curve for all of them); a stopped turbine's power is 0 and its wind
+                    the field's at its position
+    Returns ({"day": day_data's result, "U_free", "TI", "wd" (per record), "U_i", "P_i" (records x
+    turbines, kW, with the yaw loss), "wake_loss" (per record), "grid": {"x_m", "y_m"}, "field"
+    (records x n_grid x n_grid, m/s, rounded to 0.05), "CT_table", "model", "param_name"}, None)
+    or (None, why)."""
+    import json
+    from pathlib import Path
+    from windviz import grading
+    dd, why = day_data(pkg, version, day)
+    if dd is None:
+        return None, why
+    try:
+        X, Y = _module(pkg, "X"), _module(pkg, "Y")
+        if X is None or Y is None:
+            return None, "no module-X (wake.py) or module-Y (farm.py) file in your windpower folder"
+
+        def run(mod, fn, inputs, outs):
+            ok, out = grading.call(mod, fn, inputs, outs)
+            if not ok:
+                raise RuntimeError("your %s failed: %s" % (fn, out))
+            return out
+        tif = json.loads((Path(__file__).resolve().parents[1] / "data" / "scada" / ("%s_ti.json" % version))
+                         .read_text(encoding="utf-8"))
+        TI_all = np.array([[np.nan if x is None else x for x in row] for row in tif["TI"]], float)
+        s = slice(144 * (day - 1), 144 * day)
+        TI_day = TI_all[s]
+        S, perf = dd["schedule"], dd["perf"]
+        tab = {"lambda": np.asarray(perf["table"]["lambda"], float), "pitch_deg": np.asarray(perf["table"]["pitch_deg"], float),
+               "CT": np.asarray(perf["table"]["CT"], float)}
+        R = float(perf["R_m"])
+        Ug = S["U_m_s"]
+        CT = np.array([bilinear(tab, "CT", om * R / u, b) if (u > 0.5 and om > 0 and br < 0.5) else 0.05
+                       for u, om, b, br in zip(Ug, S["Omega_rad_s"], S["pitch_deg"], S["brake_on"])])
+        CT = np.clip(CT, 0.0, 1.2)
+        x, y, D = np.asarray(dd["x_m"], float), np.asarray(dd["y_m"], float), float(dd["D_m"])
+        N = x.size
+        pad = 3.0 * D
+        gx = np.linspace(x.min() - pad, x.max() + pad, n_grid)
+        gy = np.linspace(y.min() - pad, y.max() + pad, n_grid)
+        GX, GY = np.meshgrid(gx, gy)                                   # rows: north, columns: east
+        Un, op, free, wd = dd["Un"], dd["op"] > 0.5, dd["free"] > 0.5, np.asarray(dd["wd"], float)
+        p = dd["p_cos"] or 0.0
+        T = Un.shape[0]
+        U_free, TIf, wl = np.full(T, np.nan), np.full(T, 0.1), np.full(T, np.nan)
+        U_i, P_i = np.full((T, N), np.nan), np.full((T, N), np.nan)
+        field = np.full((T, n_grid, n_grid), np.nan)
+        pname = "TI" if model == "gaussian" else "k_w"
+        for k in range(T):
+            use = free[k] & op[k] & np.isfinite(Un[k])
+            if not use.any():
+                use = op[k] & np.isfinite(Un[k])
+            if not use.any() or not np.isfinite(wd[k]):
+                continue
+            U_free[k] = float(np.mean(Un[k][use]))
+            ti = TI_day[k][use]
+            TIf[k] = float(np.nanmean(ti)) if np.any(np.isfinite(ti)) else 0.1
+            par = TIf[k] if model == "gaussian" else float(k_w)
+            # your farm_flow on the RUNNING turbines only: its interface takes one thrust curve for all the
+            # turbines it is given, so a stopped turbine left in would wake the turbines behind it
+            on = op[k]
+            ff = run(Y, "farm_flow", {"x_m": x[on].tolist(), "y_m": y[on].tolist(), "D_m": D, "U_m_s": U_free[k],
+                                      "theta_deg": float(wd[k]), "power_U_m_s": Ug.tolist(),
+                                      "power_kW": (S["P_elec_W"] / 1e3).tolist(), "ct_U_m_s": Ug.tolist(),
+                                      "CT_tab": CT.tolist(), "model": model, "param": par,
+                                      "superposition": superposition}, ["U_m_s", "P_kW", "wake_loss"])
+            Uk, Pk = np.full(N, U_free[k]), np.zeros(N)                 # stopped: no power (wind set below)
+            Uk[on], Pk[on] = np.asarray(ff["U_m_s"], float), np.asarray(ff["P_kW"], float)
+            g = np.radians(((wd[k] - np.asarray(dd["nac_true"][k], float) + 180.0) % 360.0) - 180.0)
+            kp = np.where(np.isfinite(g), np.maximum(np.cos(g), 0.0) ** p, 1.0)
+            U_i[k], P_i[k], wl[k] = Uk, Pk * kp, float(np.ravel(ff["wake_loss"])[0])
+            # the field: each turbine's wake on the grid (flow direction: toward theta_w + 180 deg)
+            th = np.radians(wd[k])
+            ex, ey = -np.sin(th), -np.cos(th)                           # unit vector along the flow
+            dl = []
+            for j in range(N):
+                if not op[k][j]:                                        # a stopped turbine casts no wake
+                    dl.append(np.zeros(GX.size))
+                    continue
+                dx, dy = GX.ravel() - x[j], GY.ravel() - y[j]
+                xd = dx * ex + dy * ey                                  # downstream distance (m)
+                rr = np.abs(-dx * ey + dy * ex)                         # distance from the wake axis (m)
+                ctj = float(np.interp(Uk[j], Ug, CT))
+                inp = {"x_m": np.maximum(xd, 0.0).tolist(), "r_m": rr.tolist(), "D_m": D, "CT": ctj}
+                inp.update({"TI": TIf[k]} if model == "gaussian" else {"k_w": float(k_w)})
+                dj = np.asarray(run(X, model, inp, ["delta"])["delta"], float)
+                if model == "gaussian":                                 # the near wake: outside the model
+                    def at(xm, rm, _i=inp):
+                        return np.asarray(run(X, "gaussian", dict(_i, x_m=list(xm), r_m=list(rm)), ["delta"])["delta"], float)
+                    dj = near_wake_ramp(at, xd, rr, D, ctj, TIf[k], dj)
+                dj[(xd <= 0) | ~np.isfinite(dj)] = 0.0
+                dl.append(dj)
+            dsum = np.asarray(run(Y, "superpose", {"delta_ij": np.array(dl).T.tolist(), "method": superposition},
+                                  ["delta"])["delta"], float)
+            field[k] = np.round(U_free[k] * (1.0 - dsum).reshape(n_grid, n_grid) / 0.05) * 0.05
+            # a stopped turbine's wind: the field at its position (the running turbines' wakes), nearest point
+            for j in np.where(~on)[0]:
+                U_i[k, j] = float(field[k][int(np.argmin(np.abs(gy - y[j]))), int(np.argmin(np.abs(gx - x[j])))])
+        stops, why_off = stop_reasons(version, day, dd)
+        return {"day": dd, "U_free": U_free, "TI": TIf, "wd": wd, "U_i": U_i, "P_i": P_i, "wake_loss": wl,
+                "stops": stops, "why_off": why_off,
+                "grid": {"x_m": gx.tolist(), "y_m": gy.tolist()}, "field": field, "CT_table": CT.tolist(),
+                "model": model, "param_name": pname, "superposition": superposition}, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your module-X or module-Y functions failed (%s: %s)" % (type(e).__name__, e)

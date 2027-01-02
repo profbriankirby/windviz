@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!-- windviz farm view (level 12): the wind farm on a SCADA day.  Served by windviz.live.server when the
+     source is windviz.live.farm.FarmDay.  Layout (map-centered, user 2027-01-01): the flow map or the 3D
+     farm (left), the farm panel (right, full height), the day's farm power (below the map).  Drawn by farm.js. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>windviz: the farm on a SCADA day</title>
+<link rel="stylesheet" href="/static/farm.css">
+<script type="importmap">{ "imports": { "three": "/static/three.module.min.js" } }</script>
+</head>
+<body>
+<div id="main">
+  <canvas id="flow"></canvas>
+  <div id="three" hidden></div>
+  <div id="viewsel">
+    <button data-v="flow" class="on" title="the hub-height wind field from your wake model">flow map</button><button data-v="three" title="the farm in 3D: every turbine at its heading, turning at your C's speed">3D farm</button>
+  </div>
+</div>
+<div id="panel">
+  <h1 id="title">the farm on a SCADA day</h1>
+  <div id="totals"></div>
+  <div id="selbox"></div>
+  <div id="rowshead"><span>turbine</span><span><span class="mo">model</span> / <span class="sc">SCADA</span> power</span><span>yaw error</span></div>
+  <div id="rows"></div>
+  <div id="note"></div>
+</div>
+<div id="day">
+  <div id="dayhead">
+    <span id="clock"></span>
+    <label>pace <input id="rate" type="range" min="0.5" max="30" step="0.5"> <span id="ratev"></span></label>
+    <button id="play">Pause</button>
+    <span class="hint">drag along the day to move through it</span>
+  </div>
+  <canvas id="dayc"></canvas>
+</div>
+<script type="module" src="/static/farm.js"></script>
+</body>
+</html>
