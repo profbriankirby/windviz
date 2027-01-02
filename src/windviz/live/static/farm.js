@@ -7,6 +7,10 @@
 //               running and free flags; the wind field when the 10-minute record changes
 import * as THREE from 'three';
 import { OrbitControls } from '/static/OrbitControls.js';
+// the one font of every canvas: Fira Sans, shipped with windviz (static/fonts; tabular digits)
+const FONT = '"Fira Sans", system-ui, sans-serif';
+const FONTS_READY = Promise.all(['400 16px', 'italic 400 16px', '700 16px'].map((f) => document.fonts.load(f + ' "Fira Sans"')))
+  .catch(() => null);                          // a missing font falls back to the system's sans serif
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -104,16 +108,16 @@ function drawFlow() {
     // the turbine number: large, white with a dark outline so it reads on any color of the field
     // (gray when stopped, as its rotor line; the text box says so)
     const lab = String(F.names[i]), ly = cy - 8, why = shortReason(s.reason[i]);
-    g.font = 'italic 16px Georgia';
+    g.font = 'italic 16px ' + FONT;
     const wr = why ? g.measureText(why).width : 0;
-    g.font = 'bold 26px Georgia';
+    g.font = 'bold 26px ' + FONT;
     const flip = cx + R * k * 0.5 + 8 + Math.max(g.measureText(lab).width, wr) > ox + k * (x1 - x0) - 6;   // would run off the map
     const lx = flip ? cx - R * k * 0.5 - 8 : cx + R * k * 0.5 + 8;
     g.textAlign = flip ? 'right' : 'left'; g.lineJoin = 'round';
     g.strokeStyle = 'rgba(20,24,32,0.85)'; g.lineWidth = 5; g.strokeText(lab, lx, ly);
     g.fillStyle = s.run[i] ? '#ffffff' : '#9aa0a6'; g.fillText(lab, lx, ly);
     if (why) {                                   // why it is stopped (the farm's log, or the wind), short form
-      g.font = 'italic 16px Georgia'; g.lineWidth = 4; g.strokeText(why, lx, ly + 19);
+      g.font = 'italic 16px ' + FONT; g.lineWidth = 4; g.strokeText(why, lx, ly + 19);
       g.fillStyle = '#ffe08a'; g.fillText(why, lx, ly + 19);
     }
   }
@@ -125,7 +129,7 @@ function drawFlow() {
   const hd = Math.atan2(ey, ex);
   g.beginPath(); g.moveTo(ax + ex, ay + ey); g.lineTo(ax + ex - 11 * Math.cos(hd - 0.45), ay + ey - 11 * Math.sin(hd - 0.45));
   g.lineTo(ax + ex - 11 * Math.cos(hd + 0.45), ay + ey - 11 * Math.sin(hd + 0.45)); g.closePath(); g.fill();
-  g.font = '13px Georgia'; g.textAlign = 'center'; g.fillText('N', ox + 12, oy + 14);
+  g.font = '13px ' + FONT; g.textAlign = 'center'; g.fillText('N', ox + 12, oy + 14);
   g.beginPath(); g.moveTo(ox + 12, oy + 18); g.lineTo(ox + 12, oy + 34); g.stroke();
   // the text box (as the PyWake movies)
   const lines = [hhmm(s.clock_h) + ' UTC   wind from ' + s.wd.toFixed(0) + '\u00b0, ' + s.U_free.toFixed(1) + ' m/s, TI ' + s.TI.toFixed(2),
@@ -136,7 +140,7 @@ function drawFlow() {
   if (nStop) lines.push(nStop === s.run.length ? 'all turbines stopped: no free-stream turbine to set the wind, no field'
                                                : 'gray: stopped (' + nStop + '), casting no wake');
   const TB = 21, LH = 27;                        // the text box's font size and line height (px)
-  g.font = TB + 'px Georgia'; g.textAlign = 'left';
+  g.font = TB + 'px ' + FONT; g.textAlign = 'left';
   const bw = Math.max(...lines.map((l) => g.measureText(l).width)) + 20;
   g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(ox + 8, oy + k * (y1 - y0) - 8 - LH * lines.length - 10, bw, LH * lines.length + 10);
   g.fillStyle = '#ffffff';
@@ -144,7 +148,7 @@ function drawFlow() {
   // the color bar (m/s), fixed for the day
   const bx = W - barW + 10, by0 = M + 20, by1 = H - M - 20;
   for (let i = 0; i <= 100; i++) { g.fillStyle = rgb(viridis(i / 100)); g.fillRect(bx, by1 - (by1 - by0) * i / 100 - 3, 18, 4); }
-  g.fillStyle = '#e8eaed'; g.font = '12px Georgia'; g.textAlign = 'left';
+  g.fillStyle = '#e8eaed'; g.font = '12px ' + FONT; g.textAlign = 'left';
   const step = cmax > 16 ? 5 : cmax > 8 ? 2 : 1;
   for (let v = 0; v <= cmax + 1e-9; v += step) g.fillText(String(v), bx + 22, by1 - (by1 - by0) * v / cmax + 4);
   g.save(); g.translate(W - 8, (by0 + by1) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center';
@@ -169,7 +173,7 @@ const material = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0
 function textSprite(text, color, size) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
-  g.font = 'bold 80px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 80px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 10; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.strokeText(text, 64, 68); g.fillStyle = color; g.fillText(text, 64, 68);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
   sp.scale.set(size, size, 1);
@@ -299,10 +303,10 @@ function drawDay() {
     if (nr < n) { g.fillStyle = 'rgba(160,160,160,' + (0.35 * (1 - nr / n)).toFixed(2) + ')'; g.fillRect(X(h), T1, X(1 / 6) - X(0) + 0.5, B1 - T1); }
   });
   g.strokeStyle = '#99a4ae'; g.lineWidth = 1; g.strokeRect(L, T1, W - L - Rm, B1 - T1);
-  g.fillStyle = '#6b7782'; g.font = '17px Georgia'; g.textAlign = 'right';
+  g.fillStyle = '#6b7782'; g.font = '17px ' + FONT; g.textAlign = 'right';
   for (let p = 0; p <= top; p += top > 20 ? 10 : 5) { g.fillText(String(p), L - 6, Y(p) + 6); g.strokeStyle = '#eceff2'; g.beginPath(); g.moveTo(L, Y(p)); g.lineTo(W - Rm, Y(p)); g.stroke(); }
-  g.save(); g.translate(20, (T1 + B1) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '18px Georgia'; g.fillText('farm power P [MW]', 0, 0); g.restore();
-  g.textAlign = 'center'; g.font = '17px Georgia';
+  g.save(); g.translate(20, (T1 + B1) / 2); g.rotate(-Math.PI / 2); g.textAlign = 'center'; g.font = '18px ' + FONT; g.fillText('farm power P [MW]', 0, 0); g.restore();
+  g.textAlign = 'center'; g.font = '17px ' + FONT;
   for (let h = 0; h <= 24; h += 2) g.fillText(h + ':00', X(h), B1 + 22);
   g.strokeStyle = '#c0392b'; g.lineWidth = 2.5; g.beginPath();
   F.t_h.forEach((h, k) => (k ? g.lineTo(X(h), Y(F.farm_model_MW[k])) : g.moveTo(X(h), Y(F.farm_model_MW[k]))));
@@ -310,7 +314,7 @@ function drawDay() {
   g.fillStyle = '#2471a3';
   F.t_h.forEach((h, k) => { g.beginPath(); g.arc(X(h), Y(F.farm_scada_MW[k]), 3, 0, 2 * Math.PI); g.fill(); });
   // legend, above the plot (the data reach the top of the plot at rated)
-  g.textAlign = 'left'; g.font = '18px Georgia';
+  g.textAlign = 'left'; g.font = '18px ' + FONT;
   g.strokeStyle = '#c0392b'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(L + 12, T1 - 14); g.lineTo(L + 40, T1 - 14); g.stroke();
   g.fillStyle = '#1d2733'; g.fillText('your model', L + 46, T1 - 8);
   g.fillStyle = '#2471a3'; g.beginPath(); g.arc(L + 160, T1 - 14, 4, 0, 2 * Math.PI); g.fill();
@@ -368,7 +372,7 @@ function animate() {
   if (viewMode === 'flow') { field = blendField(last.state.farm.clock_h); paintField(); drawFlow(); } else update3D();
   drawDay();
 }
-Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').then((r) => r.json())])
+Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').then((r) => r.json()), FONTS_READY])
   .then(([sc, su]) => {
     S = sc; F = su.farm;
     field = F.field0; setScale(); paintField();

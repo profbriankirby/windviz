@@ -3,7 +3,12 @@
          divider             |         |
          time-history band   |         |
    --left and --top are set by dragging the dividers (live.js). */
-html, body { margin: 0; height: 100%; font-family: Georgia, "Times New Roman", serif; color: #1d2733; }
+/* Fira Sans, shipped with windviz (static/fonts, SIL OFL 1.1; tools/make_fonts.py): the same letters and
+   widths on every computer, digits all equally wide so changing numbers do not jiggle */
+@font-face { font-family: "Fira Sans"; src: url("/static/fonts/FiraSans-Regular.woff") format("woff"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "Fira Sans"; src: url("/static/fonts/FiraSans-Italic.woff") format("woff"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "Fira Sans"; src: url("/static/fonts/FiraSans-Bold.woff") format("woff"); font-weight: 700; font-style: normal; }
+html, body { margin: 0; height: 100%; font-family: "Fira Sans", system-ui, sans-serif; color: #1d2733; }
 body { display: grid; height: 100vh; overflow: hidden;
        grid-template-columns: var(--left, 36%) 6px minmax(260px, 1fr);
        grid-template-rows: var(--top, 51%) 6px minmax(80px, 1fr); }
@@ -81,3 +86,4 @@ ul#notes { padding-left: 18px; color: #4a5560; }
 #ipcrad input { vertical-align: middle; width: 5em; }
 /* the hidden attribute wins over any display rule (the insets are canvases) */
 [hidden] { display: none !important; }
+button, input, select { font-family: inherit; }   /* form controls do not inherit the page's font by default */

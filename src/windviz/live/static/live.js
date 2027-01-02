@@ -23,6 +23,10 @@
 
 import * as THREE from 'three';
 import { OrbitControls } from '/static/OrbitControls.js';
+// the one font of every canvas: Fira Sans, shipped with windviz (static/fonts; tabular digits)
+const FONT = '"Fira Sans", system-ui, sans-serif';
+const FONTS_READY = Promise.all(['400 16px', 'italic 400 16px', '700 16px'].map((f) => document.fonts.load(f + ' "Fira Sans"')))
+  .catch(() => null);                          // a missing font falls back to the system's sans serif
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -48,17 +52,17 @@ function symbolHTML(sym) {
 }
 // a label "name symbol [unit]" on a canvas, symbol in italics with its subscript
 const FS = 1.25;                         // font scale of every chart (user, 2026-12-23: 25 % larger)
-const font = (px, style = '') => (style ? style + ' ' : '') + Math.round(px * FS) + 'px Georgia';
+const font = (px, style = '') => (style ? style + ' ' : '') + Math.round(px * FS) + 'px ' + FONT;
 function drawLabel(g, x, y, label, sym, unit, size = 12) {
   size = Math.round(size * FS);
-  g.font = size + 'px Georgia';
+  g.font = size + 'px ' + FONT;
   g.fillText(label + ' ', x, y); x += g.measureText(label + ' ').width;
   const [a, b] = symbolParts(sym);
   if (a) {
-    g.font = 'italic ' + size + 'px Georgia'; g.fillText(a, x, y); x += g.measureText(a).width;
-    if (b) { g.font = (size - 3) + 'px Georgia'; g.fillText(b, x, y + 3); x += g.measureText(b).width + 2; }
+    g.font = 'italic ' + size + 'px ' + FONT; g.fillText(a, x, y); x += g.measureText(a).width;
+    if (b) { g.font = (size - 3) + 'px ' + FONT; g.fillText(b, x, y + 3); x += g.measureText(b).width + 2; }
   }
-  if (unit) { unit = unitText(unit); g.font = size + 'px Georgia'; g.fillText(' [' + unit + ']', x, y); x += g.measureText(' [' + unit + ']').width; }
+  if (unit) { unit = unitText(unit); g.font = size + 'px ' + FONT; g.fillText(' [' + unit + ']', x, y); x += g.measureText(' [' + unit + ']').width; }
   return x;
 }
 function fmt(v) {
@@ -105,7 +109,7 @@ function material(color, opts = {}) {
 function textSprite(text, color, worldSize) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const g = c.getContext('2d');
-  g.font = 'bold 96px Georgia'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 96px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 10; g.strokeStyle = 'rgba(255,255,255,0.85)'; g.strokeText(text, 64, 68);
   g.fillStyle = color; g.fillText(text, 64, 68);
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthWrite: false }));
@@ -1811,7 +1815,7 @@ function drawXY() {
 // ---------------------------------------------------------------------------
 // 7. Start
 // ---------------------------------------------------------------------------
-Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').then((r) => r.json())])
+Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').then((r) => r.json()), FONTS_READY])
   .then(([sc, su]) => {
     S = sc; setup = su;
     if (su.yaw0_deg !== undefined) yawNow = su.yaw0_deg;

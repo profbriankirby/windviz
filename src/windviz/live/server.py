@@ -29,7 +29,10 @@ FILES = {"index.html": "text/html; charset=utf-8", "live.js": "text/javascript; 
          "three.module.min.js": "text/javascript; charset=utf-8",
          "OrbitControls.js": "text/javascript; charset=utf-8", "live.css": "text/css; charset=utf-8",
          "farm.html": "text/html; charset=utf-8", "farm.js": "text/javascript; charset=utf-8",
-         "farm.css": "text/css; charset=utf-8"}
+         "farm.css": "text/css; charset=utf-8",
+         # Fira Sans (SIL OFL 1.1), packed by tools/make_fonts.py: the one font of every page and canvas
+         "fonts/FiraSans-Regular.woff": "font/woff", "fonts/FiraSans-Italic.woff": "font/woff",
+         "fonts/FiraSans-Bold.woff": "font/woff", "fonts/OFL.txt": "text/plain; charset=utf-8"}
 FRAME_S = 1.0 / 30.0          # seconds between frames sent to the page
 
 
