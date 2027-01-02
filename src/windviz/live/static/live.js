@@ -288,21 +288,61 @@ window.addEventListener('keydown', (e) => {
 // ---------------------------------------------------------------------------
 let last = null, lastWall = 0;
 const hist = {};                       // channel key -> [[t, value, min, max], ...]
+// level 11 (the SCADA day): the charts run on the TIME OF DAY (seconds since midnight), not on the
+// animation's clock; a jump back in time (or past midnight) starts the traces afresh
+const hhmm = (s) => { const m = Math.floor(s / 60) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+let lastX = -Infinity, dayView = null;
+function fillDay(upto) {
+  // every chart signal of the turbine shown, from midnight up to `upto` (seconds since midnight)
+  const s = setup.day.series;
+  if (!s) return;
+  for (const k in hist) hist[k] = [];
+  s.t_s.forEach((ts, i) => {
+    if (ts > upto) return;
+    for (const k in s) if (k !== 't_s') (hist[k] = hist[k] || []).push([ts, s[k][i]]);
+  });
+}
 function onFrame(f) {
   last = f; lastWall = performance.now();
   const st = f.state, env = f.env || {};
+  const x = st.day ? st.day.clock_h * 3600 : st.t_s;
+  if (st.day && setup && setup.day) {
+    // the charts always show the TURBINE SHOWN's day up to now: the whole day is computed once and
+    // kept in memory (setup.day.series); the charts are refilled from it at load, for another
+    // turbine and on any jump in time (back, or forward by more than 10 minutes of the day)
+    if (dayView === null) { dayView = st.day.view; fillDay(x); }
+    else if (st.day.view !== dayView) {            // another turbine: its day panel, ranges and series
+      dayView = st.day.view;
+      fetch('/setup.json').then((r) => r.json()).then((su) => {
+        setup.day = su.day; setup.channels = su.channels; fillDay(lastX);
+      });
+    } else if (x < lastX || x - lastX > 600) fillDay(x);   // any jump (back, or forward > 10 min of the day)
+  }
+  lastX = x;
   for (const [k, v] of Object.entries(st.values)) {
     const e = env[k];                  // min and max since the last frame (fast cycles at high speed)
-    (hist[k] = hist[k] || []).push(e ? [st.t_s, v, e[0], e[1]] : [st.t_s, v]);
+    (hist[k] = hist[k] || []).push(e ? [x, v, e[0], e[1]] : [x, v]);
     if (hist[k].length > 40000) hist[k].splice(0, 10000);
   }
   $('play').textContent = f.paused ? 'Play' : 'Pause';
   if ($('speed') !== document.activeElement && parseFloat($('speed').value) !== f.speed) $('speed').value = String(f.speed);
   const slow = f.achieved && !f.paused && f.achieved < 0.9 * f.speed;
+  if (st.day) {
+    // level 11: the rotor turns at its true speed and the DAY runs at the pace slider's rate, so the
+    // speed drop-down gives way to a read-out of how fast the day passes (pace x 60 x real time)
+    $('speed').parentElement.hidden = true;
+    const x = st.day.rate * 60 * f.speed;
+    const hh = Math.floor(st.day.clock_h), mm = Math.floor((st.day.clock_h % 1) * 60);
+    $('status').textContent = 'day time ' + String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') + ' UTC  |  ' +
+      (f.paused ? 'paused' : 'the day runs at ' + Math.round(x) + ' x real time (' + st.day.rate + ' min of the day per s)') +
+      '  |  rotor drawn at its real speed';
+  } else {
+  $('speed').parentElement.hidden = false;
   $('status').textContent = 'simulated time ' + fmtTime(st.t_s) + '  |  ' +
     (f.paused ? 'paused' : 'running') + ' at ' + f.speed + ' x real time' +
     (slow ? ' (achieved ' + f.achieved.toFixed(f.achieved < 10 ? 1 : 0) + ' x: the model cannot keep up)' : '') +
     (f.speed > 1 ? '  |  rotor drawn at its real speed' : '');
+  }
   const err = $('error');
   const msgs = (f.error ? ['The source stopped: ' + f.error] : []).concat(f.warnings || []);
   err.hidden = msgs.length === 0;
@@ -405,8 +445,9 @@ function sizeInset() {
   // height axes line up, clear of the turbine in the middle.  The selector sits under the right one.
   const ins = $('inset'), ins2 = $('inset2');
   const bend = !!(setup && ((insetMode === 'bend' && setup.bend) || (insetMode === 'tower' && setup.tower) || (insetMode === 'campbell' && setup.campbell)
-                            || (insetMode === 'ipc' && setup.ipc) || (insetMode === 'cost' && setup.cost)));
-  const costv = !!(bend && insetMode === 'cost');
+                            || (insetMode === 'ipc' && setup.ipc) || (insetMode === 'cost' && setup.cost)
+                            || (insetMode === 'day' && setup.day)));
+  const costv = !!(bend && (insetMode === 'cost' || insetMode === 'day'));
   const ipcv = !!(bend && insetMode === 'ipc');
   // height: at most 330 px, and short enough to stay below the readout at the top left
   const up = 104, w = (bend && insetMode === 'campbell') ? 300 : costv ? 260 : 250, h = bend ? Math.max(220, Math.min(330, view.clientHeight / K - up - 96)) : 320;   // px at K = 1
@@ -441,9 +482,16 @@ document.querySelectorAll('#insetsel button').forEach((bt) => {
 function drawInset() {
   // the views on offer: aerodynamics (with the section), bending (level 05), tower (level 06)
   const have = { aero: !!(setup && setup.section), bend: !!(setup && setup.bend), tower: !!(setup && setup.tower),
-                 campbell: !!(setup && setup.campbell), ipc: !!(setup && setup.ipc), cost: !!(setup && setup.cost) };
+                 campbell: !!(setup && setup.campbell), ipc: !!(setup && setup.ipc), cost: !!(setup && setup.cost),
+                 day: !!(setup && setup.day) };
   const sel = $('insetsel'), offer = Object.values(have).filter(Boolean).length >= 2;
   sel.hidden = !offer || !last;
+  // the chosen view may not exist in this level (e.g. the SCADA day has no blade section): show the
+  // first view that does, without changing the remembered choice
+  if (!have[insetMode]) {
+    const first = Object.keys(have).find((k) => have[k]);
+    if (first && first !== insetMode) { insetMode = first; sizeInset(); }
+  }
   const mode = have[insetMode] ? insetMode : 'aero';
   sel.querySelectorAll('button').forEach((bt) => {
     bt.hidden = !have[bt.dataset.inset];
@@ -452,11 +500,11 @@ function drawInset() {
   });
   const two = (mode === 'bend' && last && last.state.bend) ? 'bend' : (mode === 'tower' && last && last.state.tower) ? 'tower'
             : (mode === 'campbell' && last) ? 'campbell' : (mode === 'ipc' && last && last.state.ipc) ? 'ipc'
-            : (mode === 'cost' && last) ? 'cost' : '';
+            : (mode === 'cost' && last) ? 'cost' : (mode === 'day' && last && last.state.day) ? 'day' : '';
   if (two) {
     if ($('inset').dataset.bend !== two) { $('inset').dataset.bend = two; sizeInset(); }
     return two === 'bend' ? drawBend() : two === 'tower' ? drawTower() : two === 'ipc' ? drawIPC()
-         : two === 'cost' ? drawCost() : drawCampbell();
+         : two === 'cost' ? drawCost() : two === 'day' ? drawDay() : drawCampbell();
   }
   if ($('inset').dataset.bend) { delete $('inset').dataset.bend; sizeInset(); }
   $('ipcq').hidden = $('ipcrad').hidden = true;
@@ -942,6 +990,137 @@ function drawIPC() {
 // fatigue cost per MWh (tower cost x design life used / energy) against "as designed" (the tower's
 // cost spread over its design-life energy) and the undamped twin's.  Axes from zero for the costs.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// The day inset (level 11; setup.day fixed, state.day each step).  LEFT: the farm map -- each turbine
+// a disk sized and colored by its measured power now (hollow: waked, your free_stream says not free;
+// gray: not logged), the turbine shown ringed, the wind arrow (from theta_w) and north.  RIGHT, top:
+// the whole day's power of the turbine shown, your steady model (line) and the SCADA (dots), a cursor
+// at the time now; bottom: the month's measured power curve (your bin_curve, dots), your schedule's
+// power curve (line), and now the model (filled) and the measurement (open) at the wind now.
+// Axes from zero (power is a magnitude).
+// ---------------------------------------------------------------------------
+function drawDay() {
+  const c = setup.day, s = last.state.day;
+  const prep = (cv) => {
+    cv.hidden = false;
+    const q = devicePixelRatio, W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * q) || cv.height !== Math.round(H * q)) { cv.width = Math.round(W * q); cv.height = Math.round(H * q); }
+    const g = cv.getContext('2d');
+    g.setTransform(q, 0, 0, q, 0, 0); g.clearRect(0, 0, W, H);
+    return [g, W, H];
+  };
+  const [g2, W2, H2] = prep($('inset2')), [g, W, H] = prep($('inset'));
+  // LEFT: the farm map (east right, north up)
+  const xs = c.x_m, ys = c.y_m, n = xs.length;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const span = Math.max(x1 - x0, y1 - y0, 1), T = 44 * K, Bm = 66 * K, M = 14 * K;
+  const sc = Math.min((W2 - 2 * M) / span, (H2 - T - Bm) / span);
+  const cx = W2 / 2, cy = T + (H2 - T - Bm) / 2;
+  const X = (x) => cx + (x - (x0 + x1) / 2) * sc, Y = (y) => cy - (y - (y0 + y1) / 2) * sc;
+  g2.fillStyle = '#34495e'; g2.font = font(11 * K); g2.textAlign = 'left';
+  g2.fillText(c.farm + ', ' + c.date, 6 * K, 15 * K);
+  g2.font = font(9 * K); g2.fillStyle = '#6b7782';
+  g2.fillText(String(Math.floor(s.clock_h)).padStart(2, '0') + ':' + String(Math.floor((s.clock_h % 1) * 60)).padStart(2, '0')
+              + ' UTC', 6 * K, 28 * K);
+  // the legend: fill = free stream or waked (your free_stream); color and size = measured power now
+  const pcol = (f) => 'rgb(' + Math.round(30 + 190 * f) + ',' + Math.round(110 - 40 * f) + ',' + Math.round(180 - 150 * f) + ')';
+  let ly = H2 - 50 * K;
+  g2.font = font(8.5 * K); g2.textAlign = 'left'; g2.fillStyle = '#34495e';
+  g2.beginPath(); g2.arc(12 * K, ly, 5 * K, 0, 2 * Math.PI); g2.fillStyle = pcol(0.7); g2.fill();
+  g2.fillStyle = '#34495e'; g2.fillText('free stream', 21 * K, ly + 3 * K);
+  g2.beginPath(); g2.arc(86 * K, ly, 5 * K, 0, 2 * Math.PI); g2.strokeStyle = pcol(0.7); g2.lineWidth = 2 * K; g2.stroke();
+  g2.fillText('waked', 95 * K, ly + 3 * K);
+  g2.beginPath(); g2.arc(140 * K, ly, 5 * K, 0, 2 * Math.PI); g2.fillStyle = pcol(0.7); g2.fill();
+  g2.beginPath(); g2.arc(140 * K, ly, 8 * K, 0, 2 * Math.PI); g2.strokeStyle = '#2c3e50'; g2.lineWidth = 1.5 * K; g2.stroke();
+  g2.fillStyle = '#34495e'; g2.fillText('shown', 151 * K, ly + 3 * K);
+  ly += 16 * K;
+  g2.fillStyle = '#34495e'; g2.fillText('color and size: measured power now', 6 * K, ly);
+  ly += 9 * K;
+  const bx0 = 12 * K, bx1 = W2 - 12 * K;                 // the power color bar (the disk's size grows with it too)
+  for (let i = 0; i <= 40; i++) { const f = i / 40; g2.fillStyle = pcol(f); g2.fillRect(bx0 + f * (bx1 - bx0), ly - 4 * K, (bx1 - bx0) / 40 + 1, 7 * K); }
+  g2.fillStyle = '#34495e'; g2.textAlign = 'left';
+  g2.fillText('0 MW', bx0, ly + 13 * K);
+  g2.textAlign = 'right'; g2.fillText((c.rated_kW / 1000).toFixed(2) + ' MW (rated)', bx1, ly + 13 * K); g2.textAlign = 'left';
+  const rmax = Math.max(4 * K, Math.min(0.35 * c.D_m * 4 * sc, 12 * K));
+  for (let i = 0; i < n; i++) {
+    const P = s.P_kW[i], f = P === null ? 0 : Math.max(0, Math.min(1, P / c.rated_kW));
+    const r = rmax * (0.35 + 0.65 * Math.sqrt(f));
+    g2.beginPath(); g2.arc(X(xs[i]), Y(ys[i]), r, 0, 2 * Math.PI);
+    if (P === null) { g2.strokeStyle = '#b8c2cc'; g2.lineWidth = 1; g2.stroke(); continue; }
+    const col = 'rgb(' + Math.round(30 + 190 * f) + ',' + Math.round(110 - 40 * f) + ',' + Math.round(180 - 150 * f) + ')';
+    if (s.free[i]) { g2.fillStyle = col; g2.fill(); } else { g2.strokeStyle = col; g2.lineWidth = 2 * K; g2.stroke(); }
+    if (i === s.view) { g2.beginPath(); g2.arc(X(xs[i]), Y(ys[i]), r + 4 * K, 0, 2 * Math.PI); g2.strokeStyle = '#2c3e50'; g2.lineWidth = 1.5 * K; g2.stroke(); }
+  }
+  // the turbine numbers (the farm's own: Penmanshiel has no 3), beside each disk
+  g2.font = font(8 * K); g2.fillStyle = '#34495e'; g2.textAlign = 'left';
+  for (let i = 0; i < n; i++) {
+    const lab = String((c.names || [])[i] ?? i + 1), wl = g2.measureText(lab).width;
+    const right = X(xs[i]) + rmax + 2 * K + wl <= W2 - 3 * K;          // left of the disk if it would not fit
+    g2.textAlign = right ? 'left' : 'right';
+    g2.fillText(lab, X(xs[i]) + (right ? 1 : -1) * (rmax + 2 * K), Y(ys[i]) - rmax + 4 * K);
+  }
+  g2.textAlign = 'left';
+  // the wind arrow: blowing FROM theta_w (so it points toward theta_w + 180), at the upper right
+  const ax = W2 - 26 * K, ay = T + 16 * K, L = 16 * K, th = (s.wd + 180) * Math.PI / 180;
+  const dx = Math.sin(th) * L, dy = -Math.cos(th) * L;
+  g2.strokeStyle = '#2471a3'; g2.lineWidth = 2 * K; g2.beginPath(); g2.moveTo(ax - dx, ay - dy); g2.lineTo(ax + dx, ay + dy); g2.stroke();
+  const hd = Math.atan2(dy, dx);
+  g2.beginPath(); g2.moveTo(ax + dx, ay + dy);
+  g2.lineTo(ax + dx - 6 * K * Math.cos(hd - 0.5), ay + dy - 6 * K * Math.sin(hd - 0.5));
+  g2.lineTo(ax + dx - 6 * K * Math.cos(hd + 0.5), ay + dy - 6 * K * Math.sin(hd + 0.5)); g2.closePath(); g2.fillStyle = '#2471a3'; g2.fill();
+  g2.font = font(8.5 * K); g2.textAlign = 'center'; g2.fillStyle = '#2471a3';
+  g2.textAlign = 'right'; g2.fillText(s.U.toFixed(1) + ' m/s', ax - L - 4 * K, ay + 3 * K); g2.textAlign = 'center';
+  g2.fillStyle = '#6b7782'; g2.fillText('N', 14 * K, T + 4 * K);
+  g2.beginPath(); g2.moveTo(14 * K, T + 8 * K); g2.lineTo(14 * K, T + 22 * K); g2.strokeStyle = '#6b7782'; g2.lineWidth = 1; g2.stroke();
+  // RIGHT, top: the day's power of the turbine shown
+  const Pr = c.rated_kW * 1.15, L1 = 40 * K, R1 = W - 8 * K, T1 = 22 * K, B1 = H * 0.42;
+  const Xt = (h) => L1 + h / 24 * (R1 - L1), Yp = (P) => B1 - Math.max(0, Math.min(P, Pr)) / Pr * (B1 - T1);
+  g.fillStyle = '#34495e'; g.font = font(10 * K); g.textAlign = 'left';
+  g.fillText('turbine ' + ((c.names || [])[s.view] ?? s.view + 1) + ': your model (line), SCADA (dots)', 6 * K, 13 * K);
+  g.strokeStyle = '#95a5a6'; g.lineWidth = 1; g.strokeRect(L1, T1, R1 - L1, B1 - T1);
+  g.font = font(8.5 * K); g.fillStyle = '#6b7782'; g.textAlign = 'right';
+  for (let P = 0; P <= c.rated_kW + 1; P += c.rated_kW / 2) g.fillText((P / 1000).toFixed(P ? 1 : 0), L1 - 3 * K, Yp(P) + 3 * K);
+  g.textAlign = 'center';
+  for (let h = 0; h <= 24; h += 6) g.fillText(h + ' h', Xt(h), B1 + 11 * K);
+  g.save(); g.translate(11 * K, (T1 + B1) / 2); g.rotate(-Math.PI / 2); g.fillText('P [MW]', 0, 0); g.restore();
+  const dm = c.day;
+  g.strokeStyle = '#c0392b'; g.lineWidth = 1.4 * K; g.beginPath();
+  dm.t_h.forEach((h, i) => { const y = Yp(dm.P_model_kW[i]); if (i) g.lineTo(Xt(h), y); else g.moveTo(Xt(h), y); });
+  g.stroke();
+  g.fillStyle = '#2471a3';
+  dm.t_h.forEach((h, i) => { const m = dm.P_meas_kW[i]; if (m !== null && isFinite(m)) { g.beginPath(); g.arc(Xt(h), Yp(m), 1.6 * K, 0, 2 * Math.PI); g.fill(); } });
+  g.strokeStyle = '#2c3e50'; g.lineWidth = 1; g.beginPath(); g.moveTo(Xt(s.clock_h), T1); g.lineTo(Xt(s.clock_h), B1); g.stroke();
+  // RIGHT, bottom: the power curve
+  const T2 = B1 + 42 * K, B2 = H - 26 * K, Umax = 25;
+  const Xu = (u) => L1 + Math.min(u, Umax) / Umax * (R1 - L1), Yq = (P) => B2 - Math.max(0, Math.min(P, Pr)) / Pr * (B2 - T2);
+  g.fillStyle = '#34495e'; g.font = font(10 * K); g.textAlign = 'left';
+  g.fillText('power curve', 6 * K, T2 - 22 * K);
+  {                                                       // its legend: the symbols and what they are
+    let lx = 10 * K; const ly = T2 - 8 * K;
+    g.font = font(8 * K);
+    g.fillStyle = '#c0392b'; g.beginPath(); g.arc(lx, ly, 3.5 * K, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = '#34495e'; g.fillText('your model now', lx + 6 * K, ly + 3 * K); lx += 14 * K + g.measureText('your model now').width;
+    g.strokeStyle = '#2471a3'; g.lineWidth = 2 * K; g.beginPath(); g.arc(lx, ly, 4 * K, 0, 2 * Math.PI); g.stroke();
+    g.fillText('SCADA now', lx + 7 * K, ly + 3 * K); lx += 16 * K + g.measureText('SCADA now').width;
+    g.fillStyle = '#9aa5b1'; g.beginPath(); g.arc(lx, ly, 2 * K, 0, 2 * Math.PI); g.fill();
+    g.fillStyle = '#34495e'; g.fillText('month, whole farm', lx + 5 * K, ly + 3 * K);
+    g.font = font(8.5 * K);
+  }
+  g.strokeStyle = '#95a5a6'; g.strokeRect(L1, T2, R1 - L1, B2 - T2);
+  g.font = font(8.5 * K); g.fillStyle = '#6b7782'; g.textAlign = 'right';
+  for (let P = 0; P <= c.rated_kW + 1; P += c.rated_kW / 2) g.fillText((P / 1000).toFixed(P ? 1 : 0), L1 - 3 * K, Yq(P) + 3 * K);
+  g.textAlign = 'center';
+  for (let u = 0; u <= Umax; u += 5) g.fillText(String(u), Xu(u), B2 + 11 * K);
+  g.fillText('normalized wind U_n [m/s]', (L1 + R1) / 2, B2 + 22 * K);
+  g.fillStyle = '#9aa5b1';
+  c.curve_U.forEach((u, i) => { g.beginPath(); g.arc(Xu(u), Yq(c.curve_P[i]), 1.8 * K, 0, 2 * Math.PI); g.fill(); });
+  g.strokeStyle = '#c0392b'; g.lineWidth = 1.4 * K; g.beginPath();
+  c.sched_U.forEach((u, i) => { const y = Yq(c.sched_P[i]); if (i) g.lineTo(Xu(u), y); else g.moveTo(Xu(u), y); });
+  g.stroke();
+  g.fillStyle = '#c0392b'; g.beginPath(); g.arc(Xu(s.U), Yq(s.P_model_kW), 4 * K, 0, 2 * Math.PI); g.fill();
+  if (s.P_meas_kW !== null && isFinite(s.P_meas_kW)) { g.strokeStyle = '#2471a3'; g.lineWidth = 2 * K; g.beginPath(); g.arc(Xu(s.U), Yq(s.P_meas_kW), 4.5 * K, 0, 2 * Math.PI); g.stroke(); }
+}
+
 function drawCost() {
   const c = setup.cost, v = last.state.values;
   const prep = (cv) => {
@@ -1192,7 +1371,7 @@ function animate() {
     const pMean = st.pitch_deg.reduce((s, p) => s + p, 0) / st.pitch_deg.length;
     st.pitch_deg.forEach((p, k) => { if (T.pitch[k]) T.pitch[k].rotation.z = -(last.speed <= 1 ? p : pMean) * DEG; });
     const v = st.values;
-    $('overlay').textContent = S.title + '\n' +
+    $('overlay').textContent = (st.day ? hhmm(st.day.clock_h * 3600) + ' UTC   ' : '') + S.title + '\n' +
       'rotor speed ' + fmt(v.rpm ?? 0) + ' rpm   pitch ' + fmt(st.pitch_deg[0]) + ' deg' +
       (v.U !== undefined ? '\nwind ' + fmt(v.U) + ' m/s' : '') +
       (v.power_MW !== undefined ? '   power ' + fmt(v.power_MW) + ' MW' : '') +
@@ -1216,7 +1395,7 @@ function post(msg) {
   return fetch('/control', { method: 'POST', body: JSON.stringify(msg) }).then((r) => r.json());
 }
 $('play').onclick = () => post({ cmd: last && last.paused ? 'play' : 'pause' });
-$('reset').onclick = () => { for (const k in hist) hist[k] = []; post({ cmd: 'reset' }); };
+$('reset').onclick = () => { for (const k in hist) hist[k] = []; lastX = -Infinity; post({ cmd: 'reset' }); };
 $('speed').onchange = (e) => post({ cmd: 'speed', value: parseFloat(e.target.value) });
 
 function buildSidebar() {
@@ -1354,9 +1533,12 @@ function fmtTime(t) {                      // 42 s, 12.5 min, 3.2 h
 let TITLE_FS = 12, titleNeed = 12;           // common title size (px before the 1.25 scale)
 function drawCharts() {
   TITLE_FS = Math.min(12, titleNeed); titleNeed = 12;
-  const speed = last ? last.speed : 1;
+  const day = last && last.state.day;
+  // the day's speed against real time (level 11) or the engine's speed: the window covers the same
+  // wall-clock time either way
+  const speed = day ? day.rate * 60 * last.speed : (last ? last.speed : 1);
   const win = parseFloat($('window').value) * speed;
-  $('winlabel').textContent = speed > 1 ? 'x ' + speed + ' (speed) = ' + fmtTime(win) + ' shown' : '';
+  $('winlabel').textContent = speed > 1 ? 'x ' + Math.round(speed) + (day ? ' (the day)' : ' (speed)') + ' = ' + fmtTime(win) + ' shown' : '';
   let tEnd = 0;
   for (const [k] of charts) { const h = hist[membersOf(k)[0]] || []; if (h.length) tEnd = Math.max(tEnd, h[h.length - 1][0]); }
   const t0 = Math.max(0, tEnd - win);
@@ -1372,6 +1554,10 @@ function drawCharts() {
       label: grp.label, sym: '', unit: c0.unit, levels: allLevels.length ? allLevels : undefined,
       max: Math.max(...mem.map((m) => setup.channels[m].max ?? -Infinity)),
       min: Math.min(...mem.map((m) => setup.channels[m].min ?? Infinity)), span: c0.span,
+      // a fixed range [lo, hi] (absolute limits, or the known extent of a replayed day): the widest of the members'
+      range: mem.some((m) => setup.channels[m].range)
+        ? [Math.min(...mem.map((m) => (setup.channels[m].range || [Infinity])[0])),
+           Math.max(...mem.map((m) => (setup.channels[m].range || [0, -Infinity])[1]))] : undefined,
       refs: mem.map((m) => setup.channels[m].ref).filter((r) => r), tick: c0.tick };
     if (ch.max === -Infinity) delete ch.max;
     if (ch.min === Infinity) delete ch.min;
@@ -1391,7 +1577,10 @@ function drawCharts() {
       hi = Math.max(hi, p[1], p.length > 2 ? p[3] : p[1]);
     }
     const levels = ch.levels;                           // a discrete state: fixed scale, a tick per level
-    if (ch.span) {                                      // a compass angle (zero means nothing): a fixed span
+    if (ch.range) {                                     // a fixed range, used exactly
+      lo = ch.range[0]; hi = ch.range[1];
+      if (hi - lo < 1e-12) hi = lo + 1;
+    } else if (ch.span) {                                      // a compass angle (zero means nothing): a fixed span
       let dlo = Infinity, dhi = -Infinity;              // centered on the data, in steps of 10
       for (const [, ep] of extra) for (const p of ep) { dlo = Math.min(dlo, p[1]); dhi = Math.max(dhi, p[1]); }
       for (const p of pts) { dlo = Math.min(dlo, p[1]); dhi = Math.max(dhi, p[1]); }
@@ -1435,8 +1624,8 @@ function drawCharts() {
     }
     g.textAlign = 'left';
     if (bottom) {                                       // time labels on the bottom row only
-      g.fillText(fmtTime(t0), L, hh - 4);
-      g.textAlign = 'right'; g.fillText('time ' + fmtTime(tEnd), w - 8, hh - 4); g.textAlign = 'left';
+      g.fillText(day ? hhmm(t0) : fmtTime(t0), L, hh - 4);
+      g.textAlign = 'right'; g.fillText(day ? 'time of day ' + hhmm(tEnd) + ' UTC' : 'time ' + fmtTime(tEnd), w - 8, hh - 4); g.textAlign = 'left';
     }
     const refs = ch.refs || (ch.ref ? [ch.ref] : []);
     const inTitle = refs.filter((r) => r.place !== 'above').map((r) => r.label);
@@ -1485,6 +1674,8 @@ function drawCharts() {
     // min-max envelope (fast cycles); a point without one (the signal did not change during
     // that frame) closes the band to the line there, so the band never bridges a quiet stretch
     const band = pts.map((p) => (p.length > 2 ? p : [p[0], p[1], p[1], p[1]]));
+    // the traces stay inside the plot area (a fixed range may not hold every value, e.g. a parked spell)
+    g.save(); g.beginPath(); g.rect(L, top - 1, w - 8 - L, hh - B - top + 2); g.clip();
     if (!levels && pts.some((p) => p.length > 2) && band.length > 1) {
       g.fillStyle = 'rgba(31,95,153,0.18)'; g.beginPath();
       band.forEach((p, i) => (i ? g.lineTo(X(p[0]), Y(p[3])) : g.moveTo(X(p[0]), Y(p[3]))));
@@ -1517,6 +1708,7 @@ function drawCharts() {
       const p = pts[pts.length - 1];
       g.fillStyle = '#1f5f99'; g.beginPath(); g.arc(X(p[0]), Y(p[1]), 3, 0, 2 * Math.PI); g.fill();
     }
+    g.restore();
   });
 }
 
@@ -1630,6 +1822,7 @@ Promise.all([fetch('/scene.json').then((r) => r.json()), fetch('/setup.json').th
     buildSidebar();
     const v = new URLSearchParams(location.search).get('view');   // e.g. /?view=hub
     if (v) setView(v);
+    else if (su.day) setView('S');                  // the SCADA day (level 11): from the south, on the real compass
     if (new URLSearchParams(location.search).get('full')) toggleFull();
     const es = new EventSource('/stream');
     es.onmessage = (e) => onFrame(JSON.parse(e.data));

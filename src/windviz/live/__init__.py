@@ -60,15 +60,22 @@ def build(turbine_name="IEA15MW", package=None, fresh=False):
 
 
 def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=None, level=None,
-                sheet_changes=None, base_level=None, cost_site=None):
+                sheet_changes=None, base_level=None, cost_site=None, scada_day=None):
     """make_source_ (below), remembering your package and families on the source (for serve's
     section inset, which uses your BEM when module T passes).  sheet_changes: None, or
     {"section.key": value} given to homework.turbine_sheet: a what-if on the turbine sheet your
     torque law and controller read (levels 03-08).  base_level (levels 09 on): the highest earlier
     level stacked under the new layer (e.g. 6: loads but no vibration or twin, for speed); None: all.
     cost_site (level 10b): the module-AA version whose site prices the turbine ("farm_AA1" ...
-    "farm_AA5"); None: He Dreiht (AA5) for the IEA 15-MW, Kelmarsh (AA1) for the NREL 5-MW."""
+    "farm_AA5"); None: He Dreiht (AA5) for the IEA 15-MW, Kelmarsh (AA1) for the NREL 5-MW.
+    scada_day (level 11): (module-V version, day of its month, turbine number): a SCADA day at steady
+    state on that farm's Senvion turbine (windviz.live.day), not stacked on the levels before."""
     top_all = 99 if level is None else float(level)
+    if top_all >= 11 and scada_day is not None:
+        res = _scada_day(d, sc, caps, package, scada_day, log)
+        if res is not None:
+            return res
+        level, top_all = 10.5, 10.5                    # fell back: _DAY_NOTE says why
     lim = top_all if base_level is None else min(top_all, float(base_level))
     out = make_source_(d, sc, caps, package, rpm, U, yaw_deg, log, None if lim >= 99 else lim, sheet_changes)
     try:
@@ -195,9 +202,49 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                    re.sub(r" ?\(level 0[0-9]b?\)$", "", out[3]).replace(" (level 10)", "")
                    + ", priced by your cost of energy (level 10b)")
             out[0].package_path = pkg_path
+    if scada_day is not None and _DAY_NOTE:               # level 11 asked for but not possible: say why
+        out[2].extend(n + ": no SCADA day (level 11)" for n in _DAY_NOTE)
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
+
+
+_DAY_NOTE = []
+
+
+def _scada_day(d, sc, caps, package, scada_day, log):
+    """Level 11: the SCADA day (windviz.live.day.DayReplay) if modules V and C pass and the turbine
+    is the farm's Senvion; else None (with the reason in _DAY_NOTE)."""
+    from windviz.live import day as _day
+    del _DAY_NOTE[:]
+    version, dnum, idx = scada_day
+    if "time_lapse" not in caps["on"]:
+        _DAY_NOTE.append("a SCADA day needs modules V and C to pass: not unlocked yet")
+        return None
+    farm, tname = homework.FARMS.get(version, (None, None))[:2]
+    if d["name"] != tname:
+        _DAY_NOTE.append("the %s day is for the Senvion %s: build that turbine" % (farm, tname))
+        return None
+    try:
+        from windviz import student
+        pkg = student.find(package)
+    except Exception:
+        _DAY_NOTE.append("no windpower package")
+        return None
+    (log or (lambda s: None))("reading the %s day through your module-V functions (operating, relative_offsets, "
+                              "air_density, normalized_wind, free_stream, bin_curve) and your operating_points "
+                              "(module C) on the Senvion %s's calibrated table" % (farm, tname))
+    dd, why = homework.day_data(pkg, version, dnum)
+    if dd is None:
+        _DAY_NOTE.append(why)
+        return None
+    names = dd["names"]                          # a turbine NUMBER -> its column (the nearest the farm has)
+    src = _day.DayReplay(sc["R_m"], d["B"], dd, turbine_index=min(range(len(names)), key=lambda j: abs(names[j] - idx)))
+    src.package_path = pkg
+    src.passed = list(caps.get("passed", []))
+    src.turbine_name = d["name"]
+    notes = [] if dd["p_cos"] is not None else ["no module U: the yaw error costs no power here (p = 0)"]
+    return src, src.xy(), notes, "a SCADA day at %s, %s, at steady state (level 11)" % (farm, dd["date"])
 
 
 def _made(obj, cls, args, kwargs=None):
@@ -459,14 +506,18 @@ FAMILY_LABELS = {"": "kinematics and the plant", "C": "your operating point (mod
                  "K": "your drivetrain (module K)", "L": "your tower sizing (module L)",
                  "M": "your tower finite elements (module M)", "N": "your blade modes (module N)",
                  "T": "your performance tables (module T)", "Q": "your forced response (module Q)",
-                 "R": "your active tower damping (module R)"}
+                 "R": "your active tower damping (module R)", "O": "your support structure (module O)",
+                 "P": "your rotating blade (module P)", "S": "your individual pitch control (module S)",
+                 "U": "your yaw control (module U)", "V": "your reading of the SCADA (module V)",
+                 "AA": "your cost of energy (module AA)"}
 
 
 def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=True, ready=None):
     """Serve the live view of a built scene and source until Ctrl+C (what run() ends with; a
     build-up script calls build, make_source, prints its narrative, then serve)."""
     from windviz.live import server
-    if sc.get("section") and "U" in src.channels and not getattr(src, "section", None):
+    # the blade-section inset needs the inflow of a modeled rotor; the SCADA day (level 11) has none
+    if sc.get("section") and "U" in src.channels and not getattr(src, "section", None) and not hasattr(src, "day_setup"):
         src.section = sc["section"]            # the blade section of the page's inset (2/3 R)
         bem = None
         pkg = getattr(src, "package_path", None)
@@ -506,6 +557,8 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
     from windviz.live import costs as _cost
     if layer(src, _cost.CostOfEnergy):         # level 10b: what the energy is worth and the fatigue costs
         order = ("U", "power_MW", "E_MWh", "worth_k", "D_fa", "used_h", "fat_per_MWh", "fat_usd")
+    if hasattr(src, "day_setup"):               # level 11: the SCADA day
+        order = ("U", "power_MW", "wd", "yaw_err", "rpm", "pitch", "rho", "n_free")
     first = [k for k in order if k in src.channels]
 
     def setup():
@@ -518,6 +571,7 @@ def serve(sc, caps, src, xy=(), label="", speed=1.0, port=8765, open_browser=Tru
                           if layer(src, sources.SupportLoads) else None),
                 "campbell": getattr(src, "campbell", None),
                 "cost": layer(src, _cost.CostOfEnergy).cost_setup() if layer(src, _cost.CostOfEnergy) else None,
+                "day": src.day_setup() if hasattr(src, "day_setup") else None,
                 "ipc": layer(src, _ipc.IndividualPitch).ipc_setup() if layer(src, _ipc.IndividualPitch) else None,
                 "section": dict(src.section, **getattr(src, "section_refs", {})) if getattr(src, "section", None) else None}
     return server.serve(sc, setup, eng, port=port, open_browser=open_browser, ready=ready)

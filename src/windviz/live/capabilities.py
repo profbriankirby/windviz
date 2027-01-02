@@ -43,7 +43,9 @@ CAPABILITIES = [
                      "wind bins visited", ["I", "Q"], True),
     ("cost", "the cost of energy: your turbine cost, annual energy and LCOE, the energy made and its worth, "
              "the fatigue cost per MWh", ["AA"], True),
-    ("time_lapse", "a day hour by hour from SCADA winds", ["V"], False),
+    ("time_lapse", "a SCADA day at steady state: a real farm's winds and directions through your module-V "
+                   "functions, the Senvion turbine at your module-C operating point, its measured nacelle and power",
+     ["V", "C"], True),
 ]
 
 

@@ -1466,3 +1466,55 @@ def test_cost_of_energy_without_fatigue_and_with_a_failing_function(tmp_path):
     assert "fat_per_MWh" not in co.channels and "fat_usd" not in v
     assert v["E_MWh"] == pytest.approx(10.0 * 3.6 / 3600.0)
     assert co.cost_setup()["fatigue"] is False
+
+
+# ---------------------------------------------------------------------------
+# Level 11: a SCADA day at steady state (the day source, on a synthetic day)
+# ---------------------------------------------------------------------------
+def _synthetic_day(p_cos=2.0):
+    """A 2-turbine day: the wind ramps 4 -> 16 m/s, blows from 270 deg turning to 300 deg; turbine 1's
+    nacelle lags 10 deg behind the wind; a schedule with P = min(U^3 / 1000, 2) MW above 3 m/s."""
+    t = np.arange(144) / 6.0
+    U = np.linspace(4.0, 16.0, 144)
+    wd = np.linspace(270.0, 300.0, 144)
+    Ug = np.round(np.arange(0.0, 30.01, 0.2), 2)
+    P = np.where(Ug >= 3.0, np.minimum(Ug ** 3 / 1000.0, 2.0), 0.0) * 1e6
+    sch = {"U_m_s": Ug, "pitch_deg": np.where(P >= 2e6, (Ug - 12.6) * 2, 0.0).clip(0), "Omega_rad_s": np.full(Ug.size, 1.5),
+           "P_elec_W": P, "Cp": np.full(Ug.size, 0.4), "region": np.where(P >= 2e6, 3.0, 2.0),
+           "brake_on": np.zeros(Ug.size), "turbine": {"rated_power_W": 2e6}}
+    return {"farm": "Testfarm", "turbine": "MM82", "date": "2019-04-03", "t_h": t.tolist(),
+            "P_kW": np.c_[np.minimum(U ** 3, 2000.0), np.full(144, np.nan)], "op": np.ones((144, 2)),
+            "Un": np.c_[U, U], "rho": np.full((144, 2), 1.2), "free": np.c_[np.ones(144), np.zeros(144)],
+            "nac_true": np.c_[wd - 10.0, wd], "wd": wd, "x_m": [0.0, 400.0], "y_m": [0.0, 0.0], "D_m": 82.0,
+            "curve": {"U": np.array([5.0, 10.0]), "P": np.array([125.0, 1000.0])}, "schedule": sch, "p_cos": p_cos}
+
+
+def test_scada_day_steady_state():
+    """At each hour: U_n and the direction interpolated from the records, your schedule's power times
+    cos^p of the yaw error, the measured power beside it; the clock advances RATE minutes per second;
+    everything the page gets is JSON."""
+    from windviz.live import day
+    src = day.DayReplay(41.0, 3, _synthetic_day(), turbine_index=0, rate_min_per_s=60.0, dt_s=0.05)
+    src.set("clock", 12.0)
+    v = src.step(1e-9)["values"]
+    U12 = np.interp(12.0, np.arange(144) / 6.0, np.linspace(4.0, 16.0, 144))
+    assert v["U"] == pytest.approx(U12, rel=1e-6)
+    assert v["yaw_err"] == pytest.approx(10.0, abs=1e-6)          # the nacelle lags the wind by 10 deg
+    assert v["power_MW"] == pytest.approx(min(U12 ** 3 / 1000.0, 2.0) * np.cos(np.radians(10.0)) ** 2.0, rel=2e-3)
+    assert v["P_meas_MW"] == pytest.approx(min(U12 ** 3, 2000.0) / 1e3, rel=2e-3)
+    c0 = src.clock
+    src.step(1.0)                                                  # 1 s at 60 min/s: one hour later
+    assert src.clock == pytest.approx(c0 + 1.0, abs=1e-9)
+    st = src.step()
+    json.dumps({k: st[k] for k in ("values", "day")})
+    json.dumps(src.day_setup())
+    json.dumps(src.xy())
+    assert st["day"]["free"] == [1, 0] and st["day"]["P_kW"][1] is None      # turbine 2 not logged
+
+
+def test_scada_day_without_module_u_keeps_all_power():
+    from windviz.live import day
+    src = day.DayReplay(41.0, 3, _synthetic_day(p_cos=None), turbine_index=0)
+    src.set("clock", 6.0)
+    v = src.step(1e-9)["values"]
+    assert v["cos_p"] == 1.0

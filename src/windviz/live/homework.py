@@ -1111,3 +1111,123 @@ def cost_data(pkg, turbine, site=None):
                 "own_case": own}, None
     except Exception as e:                                             # noqa: BLE001 (any student error)
         return None, "your module-AA functions failed (%s: %s)" % (type(e).__name__, e)
+
+
+# ---------------------------------------------------------------------------
+# Level 11: a SCADA day at steady state (modules V, C, U)
+# ---------------------------------------------------------------------------
+FARMS = {"farm_V1": ("Kelmarsh", "MM92", 2019, 1), "farm_V2": ("Penmanshiel", "MM82", 2019, 4)}   # month of V's visible case
+# the farms' turbine numbers in the order of module V's columns (the turbine tables of the Zenodo data;
+# Penmanshiel has no turbine 3; checked against the layouts 2027-01-01: positions agree to 0.0 m)
+TURBINE_NUMBERS = {"farm_V1": [1, 2, 3, 4, 5, 6], "farm_V2": [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}
+
+
+def day_data(pkg, version, day):
+    """Level 11: a day of 10-minute SCADA records of a farm, read through YOUR module-V functions,
+    with the Senvion turbine's steady operating points from YOUR module-C operating_points (run on
+    its SCADA-calibrated performance table) and, if module U passes, YOUR fit_cos_exponent for the
+    power lost to yaw error.
+
+      data          module V's PUBLIC visible case of the farm (a month of records: power, avail-
+                    ability, nacelle heading, wind, temperature of every turbine; the layout)
+      your V        operating -> op;  relative_offsets -> the yaw sensors' offsets and the farm's
+                    consensus direction;  air_density -> rho;  normalized_wind -> U_n (the wind at
+                    1.225 kg/m^3);  free_stream -> which turbines see undisturbed wind;  bin_curve
+                    -> the month's measured power curve (operating, free-stream records)
+      north         the consensus direction is relative (the sensors' common zero is unknown); its
+                    offset to true north is taken from the case's own free-stream directions
+                    (wd_deg), the circular mean of wd - consensus over the records where both exist
+      your C        operating_points on a grid of normalized winds 0-30 m/s, with the Senvion's
+                    calibrated C_P table (windviz data/performance), its rated power, drivetrain
+                    efficiency and the rotor-speed range the turbine used (rho 1.225: the wind is
+                    normalized)
+      your U        fit_cos_exponent on module U's visible table of power under yaw: p of cos^p
+    Returns ({"farm", "turbine", "day", "date", "t_h" (hours of the day, 144), per record T x N:
+    "P_kW", "op", "Un", "rho", "free", "nac_true" (calibrated nacelle headings, deg from north);
+    per record: "wd" (farm direction, deg from north); "x_m", "y_m", "D_m"; "curve" (U_bin, P_bin);
+    "schedule" (U grid, pitch, Omega, P_elec, Cp, region, brake); "p_cos" (or None); "north_deg";
+    "offsets_deg"}, None) or (None, why)."""
+    from windviz import cases, grading
+    try:
+        if version not in FARMS:
+            return None, "a SCADA day needs module V's Kelmarsh or Penmanshiel version"
+        farm, tname, year, month = FARMS[version]
+        V, C = _module(pkg, "V"), _module(pkg, "C")
+        if V is None:
+            return None, "no module-V file (scada.py) in your windpower folder"
+        if C is None:
+            return None, "no module-C file (operating_point.py) in your windpower folder"
+        vis = {c["function"]: c for c in cases.visible(version)}
+
+        def run(mod, fn, inputs, outs):
+            ok, out = grading.call(mod, fn, inputs, outs)
+            if not ok:
+                raise RuntimeError("your %s failed: %s" % (fn, out))
+            return out
+        I = {k: vis[k]["inputs"] for k in ("operating", "relative_offsets", "free_stream", "air_density",
+                                          "normalized_wind")}
+        op = np.asarray(run(V, "operating", I["operating"], ["op"])["op"], float)
+        ro = run(V, "relative_offsets", dict(I["relative_offsets"], op=op.astype(int).tolist()),
+                 ["offsets_deg", "consensus_deg"])
+        cons = np.asarray(ro["consensus_deg"], float)
+        wd_case = np.asarray(I["free_stream"]["wd_deg"], float)
+        both = np.isfinite(cons) & np.isfinite(wd_case)
+        north = float(np.degrees(np.angle(np.mean(np.exp(1j * np.radians(wd_case[both] - cons[both]))))))
+        wd = (cons + north) % 360.0
+        rho = np.asarray(run(V, "air_density", I["air_density"], ["rho"])["rho"], float)
+        Un = np.asarray(run(V, "normalized_wind", dict(I["normalized_wind"], rho=rho.tolist()), ["Un_m_s"])["Un_m_s"], float)
+        wd_fill = np.where(np.isfinite(wd), wd, 0.0)
+        free = np.asarray(run(V, "free_stream", dict(I["free_stream"], wd_deg=wd_fill.tolist()), ["free"])["free"], float)
+        free[~np.isfinite(wd)] = 0.0
+        P = np.asarray(I["operating"]["P_kW"], float)
+        use = (op > 0.5) & (free > 0.5) & np.isfinite(Un) & np.isfinite(P)
+        bc = vis["bin_curve"]["inputs"]
+        curve = run(V, "bin_curve", {"U_m_s": Un[use].tolist(), "P_kW": P[use].tolist(), "edges": bc["edges"],
+                                     "min_pts": bc["min_pts"]}, ["U_bin_m_s", "P_bin_kW", "n"])
+        # the calibrated nacelle headings: each sensor's offset for its week removed, then north added
+        offs = np.asarray(ro["offsets_deg"], float)                     # periods x turbines
+        per = np.asarray(I["relative_offsets"]["period"], int)
+        pi = np.clip(per - per.min(), 0, offs.shape[0] - 1)
+        nac = np.asarray(I["operating"]["nac_deg"], float)
+        nac_true = (nac - offs[pi] + north) % 360.0
+        # the steady schedule of YOUR operating_points on the Senvion's calibrated performance
+        import json
+        from pathlib import Path
+        perf = json.loads((Path(__file__).resolve().parents[1] / "data" / "performance" / ("%s.json" % tname))
+                          .read_text(encoding="utf-8"))
+        tab = perf["table"]
+        tb = {"R_m": perf["R_m"], "rho_kg_m3": 1.225, "rated_power_W": perf["rated_power_W"],
+              "generator_efficiency": perf["generator_efficiency"],
+              "rotor_speed_min_rad_s": perf["rotor_speed_rpm"][0] * np.pi / 30.0,
+              "rotor_speed_rated_rad_s": perf["rotor_speed_rpm"][1] * np.pi / 30.0,
+              "cut_in_m_s": 3.0, "cut_out_m_s": 25.0, "pitch_min_deg": 0.0,     # the fine pitch the SCADA shows
+              "pitch_max_deg": 90.0, "feather_deg": 88.0,
+              "cp_table": {"lambda": tab["lambda"], "pitch_deg": tab["pitch_deg"], "Cp": tab["Cp"]}}
+        Ug = np.round(np.arange(0.0, 30.01, 0.2), 2)
+        outs = ["pitch_deg", "Omega_rad_s", "P_elec_W", "brake_on", "region", "Cp"]
+        sch = run(C, "operating_points", {"U_m_s": Ug.tolist(), "turbine": tb}, outs)
+        sch = {k: np.asarray(sch[k], float) for k in outs}
+        sch["U_m_s"], sch["turbine"] = Ug, {k: v for k, v in tb.items() if k != "cp_table"}
+        # yaw loss: YOUR fit_cos_exponent (module U), if it passes
+        p_cos = None
+        U_ = _module(pkg, "U")
+        fc = _case_named("U", "fit_cos_exponent", "power")
+        if U_ is not None and fc is not None:
+            try:
+                p_cos = float(np.ravel(run(U_, "fit_cos_exponent", fc, ["p"])["p"])[0])
+            except Exception:                            # noqa: BLE001 (any student error)
+                p_cos = None
+        s = slice(144 * (day - 1), 144 * day)
+        if s.stop > P.shape[0]:
+            return None, "the month of %s has no day %d" % (farm, day)
+        out = {"farm": farm, "turbine": tname, "version": version, "day": int(day),
+               "names": TURBINE_NUMBERS[version],
+               "date": "%04d-%02d-%02d" % (year, month, day), "t_h": (np.arange(144) / 6.0).tolist(),
+               "P_kW": P[s], "op": op[s], "Un": Un[s], "rho": rho[s], "free": free[s], "nac_true": nac_true[s],
+               "wd": wd[s], "x_m": list(I["free_stream"]["x_m"]), "y_m": list(I["free_stream"]["y_m"]),
+               "D_m": float(I["free_stream"]["D_m"]),
+               "curve": {"U": np.asarray(curve["U_bin_m_s"], float), "P": np.asarray(curve["P_bin_kW"], float)},
+               "schedule": sch, "p_cos": p_cos, "north_deg": north, "perf": perf}
+        return out, None
+    except Exception as e:                                             # noqa: BLE001 (any student error)
+        return None, "your module-V or module-C functions failed (%s: %s)" % (type(e).__name__, e)

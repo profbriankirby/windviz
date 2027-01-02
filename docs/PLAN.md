@@ -332,6 +332,33 @@ homework.cost_data; levels/10b_cost_of_energy.py)
 - Inset 'cost': the turbine's cost by component (your turbine_cost), LCOE at P50 and P90 with your
   uncertainty tornado.
 
+## Level 11: a SCADA day at steady state (plan and build, 2027-01-01)
+
+Decisions (user, 2027-01-01): steady state only (10-minute means cannot show what happens inside a
+record: no dynamics, no vibration); the farm's own turbine, not a scaled course turbine -- the Senvion
+MM82 (Penmanshiel) and MM92 (Kelmarsh) with blades calibrated to their SCADA (turbine_aerodynamics
+step 8, decision 18; drawings and performance written by tools/export_senvion_turbines.py into
+data/turbines and data/performance); opening day Penmanshiel 3 April 2019 (wind 2-25 m/s, direction
+296 -> 98 deg), Kelmarsh 27 January 2019 the other; the day plays continuously (a pace slider,
+minutes of the day per second; the rotor at its true speed); rotor speed and pitch from your C,
+nacelle heading measured, the yaw loss from your U; all four pieces of module V.
+- Data: module V's public visible case of the farm (a month of records); homework.day_data.
+- Your V: operating -> op; relative_offsets -> calibrated headings and the consensus direction, plus
+  the north offset from the case's free-stream directions; air_density; normalized_wind; free_stream;
+  bin_curve (the month's measured curve from operating, free-stream records).
+- Your C: operating_points on the Senvion's calibrated C_P table (fine pitch 0 deg, as the SCADA shows;
+  rho 1.225 because the wind is normalized).  Your U: fit_cos_exponent -> p of cos^p(gamma).
+- Source: windviz.live.day.DayReplay (not stacked on the levels before); the clock advances RATE
+  minutes per second; interpolation in time between records (the direction on the circle).
+- Page: the 'day' inset (farm map: disks by measured power, hollow when waked, the turbine shown
+  ringed, the wind arrow; the day's power, model and SCADA; the month's power curve with yours and the
+  points now); operating charts (power, rotor speed, pitch against U_n).
+- Check (2027-01-01, through-AA package): Penmanshiel 3 April, turbine 1: model 23.0 MWh, measured
+  22.6 MWh (+1.7 %), rms 78 kW per record; Kelmarsh 27 January, turbine 1: 42.5 vs 42.3 MWh (+0.5 %),
+  81 kW.  Your fit_cos_exponent: p = 3.03; north offset +7.9 deg.
+- Open: turbulence (the records' 10-minute standard deviation) not shown yet; time charts run on the
+  animation's clock (seconds), the day's time is the 'time of day' signal and the inset.
+
 ## Demonstration movies (windviz.demo) (plan, 2026-12-25; not built)
 
 Goal: short, stylized movies that demonstrate one effect in a preset case -- ice imbalance at

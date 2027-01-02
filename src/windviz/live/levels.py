@@ -40,7 +40,7 @@ LEVELS = {
     "09b": ("individual pitch control", ["ipc"]),
     "10": ("fatigue life", ["fatigue_life"]),
     "10b": ("cost of energy", ["cost"]),
-    "11": ("a day hour by hour", ["time_lapse"]),
+    "11": ("a SCADA day at steady state", ["time_lapse"]),
 }
 
 
