@@ -1,5 +1,5 @@
 """
-11_scada_day.py -- level 11 of the live turbine view: A SCADA DAY AT STEADY STATE.
+11_scada_day.py -- level 11 of the live turbine view: A HISTORICAL DAY OF SCADA DATA AT STEADY STATE.
 A real day at a real wind farm: every 10-minute record's wind speed and direction, read through YOUR
 module-V functions, drives the farm's Senvion turbine (drawn with its SCADA-calibrated blade) at the
 steady operating point of YOUR module-C schedule, its nacelle where the SCADA says it pointed.
@@ -58,7 +58,7 @@ from windviz.live import day, homework, levels   # noqa: E402
 
 PACKAGE, where = levels.package_for(__file__, PACKAGE)
 farm, tname = homework.FARMS[FARM][:2]
-print("Level 11: a SCADA day at %s at steady state -- your module-V reading of the records, your module-C "
+print("Level 11: a historical day of SCADA data at %s at steady state -- your module-V reading of the records, your module-C "
       "operating point." % farm)
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(tname, PACKAGE)

@@ -1,5 +1,5 @@
 """
-12_farm_wakes.py -- level 12 of the live view: THE FARM'S WAKES ON THE SCADA DAY.
+12_farm_wakes.py -- level 12 of the live view: THE FARM'S WAKES ON A HISTORICAL DAY OF SCADA DATA.
 The whole wind farm at every moment of a real day: the free wind and its turbulence from the turbines
 in free stream, YOUR module-Y farm_flow with YOUR module-X wake model giving every turbine's wind and
 power, the hub-height wind field on a grid (your wakes, combined by your superpose), and every
@@ -55,7 +55,7 @@ from windviz.live import farm, homework, levels   # noqa: E402
 
 PACKAGE, where = levels.package_for(__file__, PACKAGE)
 fname, tname = homework.FARMS[FARM][:2]
-print("Level 12: the farm's wakes on a SCADA day at %s -- your module-X wakes in your module-Y farm model, "
+print("Level 12: the farm's wakes on a historical day of SCADA data at %s -- your module-X wakes in your module-Y farm model, "
       "every turbine beside its SCADA." % fname)
 print("Windpower package: %s (%s)." % (PACKAGE or "none", where))
 d, sc, caps, notes = live.build(tname, PACKAGE)

@@ -1114,7 +1114,7 @@ def cost_data(pkg, turbine, site=None):
 
 
 # ---------------------------------------------------------------------------
-# Level 11: a SCADA day at steady state (modules V, C, U)
+# Level 11: a historical day of SCADA data at steady state (modules V, C, U)
 # ---------------------------------------------------------------------------
 FARMS = {"farm_V1": ("Kelmarsh", "MM92", 2019, 1), "farm_V2": ("Penmanshiel", "MM82", 2019, 4)}   # month of V's visible case
 # the farms' turbine numbers in the order of module V's columns (the turbine tables of the Zenodo data;
@@ -1150,7 +1150,7 @@ def day_data(pkg, version, day):
     from windviz import cases, grading
     try:
         if version not in FARMS:
-            return None, "a SCADA day needs module V's Kelmarsh or Penmanshiel version"
+            return None, "a historical day of SCADA data needs module V's Kelmarsh or Penmanshiel version"
         farm, tname, year, month = FARMS[version]
         V, C = _module(pkg, "V"), _module(pkg, "C")
         if V is None:

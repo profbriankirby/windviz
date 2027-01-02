@@ -68,7 +68,7 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
     level stacked under the new layer (e.g. 6: loads but no vibration or twin, for speed); None: all.
     cost_site (level 10b): the module-AA version whose site prices the turbine ("farm_AA1" ...
     "farm_AA5"); None: He Dreiht (AA5) for the IEA 15-MW, Kelmarsh (AA1) for the NREL 5-MW.
-    scada_day (level 11): (module-V version, day of its month, turbine number): a SCADA day at steady
+    scada_day (level 11): (module-V version, day of its month, turbine number): a historical day of SCADA data at steady
     state on that farm's Senvion turbine (windviz.live.day), not stacked on the levels before."""
     top_all = 99 if level is None else float(level)
     if top_all >= 12 and scada_day is not None:
@@ -208,7 +208,7 @@ def make_source(d, sc, caps, package=None, rpm=None, U=8.0, yaw_deg=225.0, log=N
                    + ", priced by your cost of energy (level 10b)")
             out[0].package_path = pkg_path
     if scada_day is not None and _DAY_NOTE:               # level 11 asked for but not possible: say why
-        out[2].extend(n + ": no SCADA day (level 11)" for n in _DAY_NOTE)
+        out[2].extend(n + ": no historical day of SCADA data (level 11)" for n in _DAY_NOTE)
     out[0].passed = list(caps.get("passed", []))
     out[0].turbine_name = d["name"]
     return out
@@ -224,7 +224,7 @@ def _scada_day(d, sc, caps, package, scada_day, log):
     del _DAY_NOTE[:]
     version, dnum, idx = scada_day
     if "time_lapse" not in caps["on"]:
-        _DAY_NOTE.append("a SCADA day needs modules V and C to pass: not unlocked yet")
+        _DAY_NOTE.append("a historical day of SCADA data needs modules V and C to pass: not unlocked yet")
         return None
     farm, tname = homework.FARMS.get(version, (None, None))[:2]
     if d["name"] != tname:
@@ -249,7 +249,7 @@ def _scada_day(d, sc, caps, package, scada_day, log):
     src.passed = list(caps.get("passed", []))
     src.turbine_name = d["name"]
     notes = [] if dd["p_cos"] is not None else ["no module U: the yaw error costs no power here (p = 0)"]
-    return src, src.xy(), notes, "a SCADA day at %s, %s, at steady state (level 11)" % (farm, dd["date"])
+    return src, src.xy(), notes, "a historical day of SCADA data at %s, %s, at steady state (level 11)" % (farm, dd["date"])
 
 
 def _farm_day(d, sc, caps, package, scada_day, log):

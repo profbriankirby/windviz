@@ -54,7 +54,7 @@ def _fill(a):
 
 
 class DayReplay:
-    """A SCADA day at steady state (module header).  dd: homework.day_data's result."""
+    """A historical day of SCADA data at steady state (module header).  dd: homework.day_data's result."""
 
     def __init__(self, R_m, B, dd, turbine_index=0, rate_min_per_s=6.0, dt_s=0.05):
         self.R, self.B, self.dt_s = float(R_m), int(B), float(dt_s)

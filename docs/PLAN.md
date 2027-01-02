@@ -333,7 +333,7 @@ homework.cost_data; levels/10b_cost_of_energy.py)
 - Inset 'cost': the turbine's cost by component (your turbine_cost), LCOE at P50 and P90 with your
   uncertainty tornado.
 
-## Level 11: a SCADA day at steady state (plan and build, 2027-01-01)
+## Level 11: a historical day of SCADA data at steady state (plan and build, 2027-01-01; renamed 2027-01-02)
 
 Decisions (user, 2027-01-01): steady state only (10-minute means cannot show what happens inside a
 record: no dynamics, no vibration); the farm's own turbine, not a scaled course turbine -- the Senvion
@@ -360,7 +360,7 @@ nacelle heading measured, the yaw loss from your U; all four pieces of module V.
 - Open: turbulence (the records' 10-minute standard deviation) not shown yet; time charts run on the
   animation's clock (seconds), the day's time is the 'time of day' signal and the inset.
 
-## Level 12: the farm's wakes on the SCADA day (plan and build, 2027-01-01)
+## Level 12: the farm's wakes on a historical day of SCADA data (plan and build, 2027-01-01)
 
 Decisions (user, 2027-01-01): level 12 replays the SCADA day of level 11 with the WHOLE FARM, its
 wakes from your module-X and module-Y functions; the whole farm is drawn in 3D; a 2D plan view of

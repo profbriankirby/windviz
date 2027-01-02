@@ -1,11 +1,11 @@
 <!DOCTYPE html>
-<!-- windviz farm view (level 12): the wind farm on a SCADA day.  Served by windviz.live.server when the
+<!-- windviz farm view (level 12): the wind farm on a historical day of SCADA data.  Served by windviz.live.server when the
      source is windviz.live.farm.FarmDay.  Layout (map-centered, user 2027-01-01): the flow map or the 3D
      farm (left), the farm panel (right, full height), the day's farm power (below the map).  Drawn by farm.js. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>windviz: the farm on a SCADA day</title>
+<title>windviz: the farm on a historical day of SCADA data</title>
 <link rel="stylesheet" href="/static/farm.css">
 <script type="importmap">{ "imports": { "three": "/static/three.module.min.js" } }</script>
 </head>
@@ -18,7 +18,7 @@
   </div>
 </div>
 <div id="panel">
-  <h1 id="title">the farm on a SCADA day</h1>
+  <h1 id="title">the farm on a historical day of SCADA data</h1>
   <div id="totals"></div>
   <div id="selbox"></div>
   <div id="rowshead"><span>turbine</span><span><span class="mo">model</span> / <span class="sc">SCADA</span> power</span><span>yaw error</span></div>

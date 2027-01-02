@@ -1,4 +1,4 @@
-// windviz farm view (level 12): the wind farm on a SCADA day, its wakes from YOUR module-X and module-Y
+// windviz farm view (level 12): the wind farm on a historical day of SCADA data, its wakes from YOUR module-X and module-Y
 // functions (windviz.live.farm.FarmDay, windviz.live.homework.farm_data).  Map-centered layout (user,
 // 2027-01-01): the hub-height wind field (or the farm in 3D) on the left, a panel of every turbine on the
 // right, the day underneath with a draggable time cursor.

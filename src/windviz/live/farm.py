@@ -1,5 +1,5 @@
 """
-windviz.live.farm -- level 12: the whole wind farm on a SCADA day, its wakes from YOUR module-X and
+windviz.live.farm -- level 12: the whole wind farm on a historical day of SCADA data, its wakes from YOUR module-X and
 module-Y functions, shown on its own page (static/farm.html): the hub-height wind field as the main
 picture, the farm in 3D one click away, a panel of every turbine, and the day underneath.
 
@@ -45,7 +45,7 @@ from windviz.live.day import _fill
 
 
 class FarmDay:
-    """The farm on a SCADA day (module header).  fd: homework.farm_data's result."""
+    """The farm on a historical day of SCADA data (module header).  fd: homework.farm_data's result."""
 
     PAGE = "farm"                                # the server serves static/farm.html for this source
 
